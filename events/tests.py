@@ -1,8 +1,12 @@
 from datetime import date, time, timedelta
+import threading
+from unittest import skipIf
+
 from django.contrib.auth.models import User
+from django.db import connection
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.test import APITestCase
+from rest_framework.test import APITestCase, APITransactionTestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from events.models import Event, Registration
@@ -295,5 +299,97 @@ class EventHubAPITests(APITestCase):
         self.assertTrue(
             Registration.objects.filter(user=self.user2, event=self.future_event).exists()
         )
+
+
+@skipIf(
+    connection.vendor == "sqlite",
+    "SQLite ignores select_for_update() row locking, so row-level concurrency guarantees cannot be tested on SQLite.",
+)
+class EventRegistrationConcurrencyTests(APITransactionTestCase):
+    def setUp(self):
+        self.creator = User.objects.create_user(
+            username="creator", password="password123"
+        )
+        tomorrow = timezone.now().date() + timedelta(days=2)
+        # Event with exactly 1 available seat
+        self.event = Event.objects.create(
+            creator=self.creator,
+            title="Exclusive Workshop",
+            description="Only 1 seat",
+            date=tomorrow,
+            time=time(14, 0),
+            venue="Room 101",
+            capacity=1,
+            price=50.00,
+        )
+
+        # 5 distinct competing users
+        self.competing_users = [
+            User.objects.create_user(
+                username=f"competitor_{i}", password="password123"
+            )
+            for i in range(5)
+        ]
+
+    def test_concurrent_registration_race_condition(self):
+        """
+        Five threads register concurrently for an event with capacity=1.
+        Exactly one registration must succeed with HTTP 201, while all others
+        must be rejected with HTTP 400 ('This event is full.').
+        """
+        results = []
+        threads = []
+        barrier = threading.Barrier(len(self.competing_users))
+
+        def register_user(user):
+            try:
+                # Force authenticate a dedicated test client per thread
+                from rest_framework.test import APIClient
+
+                client = APIClient()
+                client.force_authenticate(user=user)
+
+                # Synchronize threads so they strike at the exact same instant
+                barrier.wait(timeout=10)
+
+                response = client.post(
+                    "/events/register/",
+                    {"event": self.event.id},
+                    format="json",
+                )
+                results.append((user.username, response.status_code, response.data))
+            finally:
+                # Close DB connection for this thread to avoid connection pool exhaustion
+                connection.close()
+
+        for user in self.competing_users:
+            t = threading.Thread(target=register_user, args=(user,))
+            threads.append(t)
+            t.start()
+
+        for t in threads:
+            t.join()
+
+        # Count 201 Created and 400 Bad Request
+        status_codes = [r[1] for r in results]
+        success_count = status_codes.count(status.HTTP_201_CREATED)
+        rejected_count = status_codes.count(status.HTTP_400_BAD_REQUEST)
+
+        self.assertEqual(len(results), 5)
+        self.assertEqual(
+            success_count,
+            1,
+            f"Expected exactly 1 success, got {success_count}. Statuses: {status_codes}",
+        )
+        self.assertEqual(
+            rejected_count,
+            4,
+            f"Expected exactly 4 rejections, got {rejected_count}. Statuses: {status_codes}",
+        )
+
+        # Confirm database state: exactly 1 registration created
+        db_registrations = Registration.objects.filter(event=self.event)
+        self.assertEqual(db_registrations.count(), 1)
+
 
 

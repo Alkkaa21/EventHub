@@ -64,6 +64,7 @@ class RegistrationSerializer(serializers.ModelSerializer):
 
         try:
             with transaction.atomic():
+                # Lock the Event row before counting registrations
                 event = Event.objects.select_for_update().get(pk=event_id)
 
                 if Registration.objects.filter(event=event).count() >= event.capacity:
