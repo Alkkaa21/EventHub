@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from django.db import transaction
 from django.db.models import Count, F
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -68,18 +69,25 @@ class CancelRegistrationView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, id):
-        registration = get_object_or_404(Registration, id=id, user=request.user)
-        event = registration.event
-
-        event_datetime = timezone.make_aware(
-            datetime.combine(event.date, event.time),
-            timezone.get_current_timezone(),
-        )
-        if event_datetime <= timezone.now():
-            return Response(
-                {"detail": "Cannot cancel registration after the event has started."},
-                status=status.HTTP_400_BAD_REQUEST,
+        with transaction.atomic():
+            registration = get_object_or_404(
+                Registration.objects.select_related("event"),
+                id=id,
+                user=request.user,
             )
+            # Acquire exclusive lock on the Event row to prevent race conditions
+            # with concurrent registrations or cancellations.
+            event = Event.objects.select_for_update().get(pk=registration.event_id)
 
-        registration.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+            event_datetime = timezone.make_aware(
+                datetime.combine(event.date, event.time),
+                timezone.get_current_timezone(),
+            )
+            if event_datetime <= timezone.now():
+                return Response(
+                    {"detail": "Cannot cancel registration after the event has started."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            registration.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)

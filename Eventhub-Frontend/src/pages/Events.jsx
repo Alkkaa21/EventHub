@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api";
 import { throwIfNotOk, getErrorMessage, ApiError } from "../errors";
@@ -44,6 +44,31 @@ function hasEventPassed(event) {
   return eventDateTime.getTime() < Date.now();
 }
 
+// Compute countdown string (e.g. "Starts in 3 days", "Starts in 5 hours", "Starts today")
+function getCountdownText(event) {
+  if (!event.date || !event.time) return null;
+  const eventDateTime = new Date(`${event.date}T${event.time}`);
+  const now = Date.now();
+  const diffMs = eventDateTime.getTime() - now;
+
+  if (diffMs <= 0) return null;
+
+  const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+
+  if (diffDays > 1) {
+    return `Starts in ${diffDays} days`;
+  } else if (diffDays === 1) {
+    return "Starts tomorrow";
+  } else if (diffHours > 1) {
+    return `Starts in ${diffHours} hours`;
+  } else if (diffHours === 1) {
+    return "Starts in 1 hour";
+  } else {
+    return "Starts very soon";
+  }
+}
+
 // Format price in Indian rupees.
 function formatPrice(price) {
   const amount = Number(price);
@@ -63,10 +88,25 @@ function Events() {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [registrationMessage, setRegistrationMessage] = useState("");
-  const [registrationMessageType, setRegistrationMessageType] =
-    useState("");
+  const [toasts, setToasts] = useState([]);
   const [registeringEventId, setRegisteringEventId] = useState(null);
+  const [justRegisteredId, setJustRegisteredId] = useState(null);
+
+  // Filter and search state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeFilter, setActiveFilter] = useState("all"); // 'all', 'upcoming', 'past', 'free', 'paid'
+
+  function addToast(message, type = "success") {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, message, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }
+
+  function removeToast(id) {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }
 
   function handleLogout() {
     localStorage.removeItem("access");
@@ -75,75 +115,120 @@ function Events() {
   }
 
   useEffect(() => {
-  async function fetchEvents() {
-    try {
-      const response = await fetch(EVENTS_URL);
-      await throwIfNotOk(response);
+    async function fetchEvents() {
+      try {
+        const response = await fetch(EVENTS_URL);
+        await throwIfNotOk(response);
 
-      const data = await response.json();
-      setEvents(data);
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setLoading(false);
+        const data = await response.json();
+        setEvents(data);
+      } catch (err) {
+        setError(getErrorMessage(err));
+      } finally {
+        setLoading(false);
+      }
     }
-  }
 
-  fetchEvents();
-}, []);
+    fetchEvents();
+  }, []);
 
   async function handleRegister(event) {
-  setRegistrationMessage("");
-  setRegistrationMessageType("");
-  setRegisteringEventId(event.id);
+    setRegisteringEventId(event.id);
 
-  try {
-    const response = await apiFetch(REGISTER_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event: event.id }),
-    });
-    await throwIfNotOk(response);
+    try {
+      const response = await apiFetch(REGISTER_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: event.id }),
+      });
+      await throwIfNotOk(response);
 
-    setRegistrationMessage(`You're registered for ${event.title}!`);
-    setRegistrationMessageType("success");
+      addToast(`You are now registered for "${event.title}"!`, "success");
+      setJustRegisteredId(event.id);
+      setTimeout(() => setJustRegisteredId(null), 2500);
 
-    // Update spots_left and registered_count locally
-    setEvents((prev) =>
-      prev.map((e) =>
-        e.id === event.id
-          ? {
-              ...e,
-              registered_count: (e.registered_count || 0) + 1,
-              spots_left: Math.max(0, (e.spots_left ?? e.capacity) - 1),
-            }
-          : e
-      )
-    );
-  } catch (err) {
-    // 401 here means refresh and retry both failed: send to login
-    if (err instanceof ApiError && err.status === 401) {
-      localStorage.removeItem("access");
-      localStorage.removeItem("refresh");
-      navigate("/");
-      return;
+      // Update spots_left and registered_count locally
+      setEvents((prev) =>
+        prev.map((e) =>
+          e.id === event.id
+            ? {
+                ...e,
+                registered_count: (e.registered_count || 0) + 1,
+                spots_left: Math.max(0, (e.spots_left ?? e.capacity) - 1),
+              }
+            : e
+        )
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        localStorage.removeItem("access");
+        localStorage.removeItem("refresh");
+        navigate("/");
+        return;
+      }
+
+      addToast(getErrorMessage(err), "error");
+    } finally {
+      setRegisteringEventId(null);
     }
-
-    setRegistrationMessage(getErrorMessage(err));
-    setRegistrationMessageType("error");
-  } finally {
-    setRegisteringEventId(null);
   }
-}
+
+  // Filter & Search computation
+  const filteredEvents = useMemo(() => {
+    return events.filter((event) => {
+      const past = hasEventPassed(event);
+      const isFree = Number(event.price) === 0;
+
+      // Filter by category
+      if (activeFilter === "upcoming" && past) return false;
+      if (activeFilter === "past" && !past) return false;
+      if (activeFilter === "free" && !isFree) return false;
+      if (activeFilter === "paid" && isFree) return false;
+
+      // Filter by search query
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const matchesTitle = event.title?.toLowerCase().includes(q);
+        const matchesDesc = event.description?.toLowerCase().includes(q);
+        const matchesVenue = event.venue?.toLowerCase().includes(q);
+        return matchesTitle || matchesDesc || matchesVenue;
+      }
+
+      return true;
+    });
+  }, [events, activeFilter, searchQuery]);
 
   return (
     <main className="events-page">
+      {/* Toast Notification Container */}
+      <div className="toast-container" aria-live="polite">
+        {toasts.map((toast) => (
+          <div key={toast.id} className={`toast-card ${toast.type}`}>
+            <span className="toast-icon">
+              {toast.type === "success" ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+              )}
+            </span>
+            <span className="toast-message">{toast.message}</span>
+            <button
+              className="toast-close"
+              onClick={() => removeToast(toast.id)}
+              aria-label="Close notification"
+            >
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
+
       <header className="events-header">
         <div>
           <p className="eyebrow">EVENTHUB</p>
           <h1>Discover Events</h1>
           <p className="events-subtitle">
-            Find your next experience.
+            Curated gatherings and premier experiences.
           </p>
         </div>
 
@@ -158,53 +243,154 @@ function Events() {
           <button className="secondary-button" onClick={handleLogout}>
             Logout
           </button>
+
           <button
-  className="register-button"
-  onClick={() => navigate("/create-event")}
->
-  + Create Event
-</button>
+            className="header-cta-button"
+            onClick={() => navigate("/create-event")}
+          >
+            + Create Event
+          </button>
         </div>
       </header>
 
-      {registrationMessage && (
-        <p
-          className={`registration-notice ${registrationMessageType}`}
-          role="status"
-        >
-          {registrationMessage}
-        </p>
-      )}
+      {/* Search and Filters Toolbar */}
+      <section className="events-toolbar">
+        <div className="search-bar-wrapper">
+          <span className="search-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          </span>
+          <input
+            type="search"
+            className="events-search-input"
+            placeholder="Search by title, description, or venue..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search events"
+          />
+          {searchQuery && (
+            <button
+              className="search-clear-btn"
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear search"
+            >
+              ×
+            </button>
+          )}
+        </div>
 
-      {loading && <p>Loading events...</p>}
+        <div className="filter-chips" role="group" aria-label="Event filters">
+          {[
+            { id: "all", label: "All Events" },
+            { id: "upcoming", label: "Upcoming" },
+            { id: "past", label: "Past" },
+            { id: "free", label: "Free" },
+            { id: "paid", label: "Paid" },
+          ].map((chip) => (
+            <button
+              key={chip.id}
+              className={`filter-chip ${activeFilter === chip.id ? "active" : ""}`}
+              onClick={() => setActiveFilter(chip.id)}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      </section>
 
       {error && <p className="events-error">{error}</p>}
 
-      {!loading && !error && events.length === 0 && (
-        <section className="events-empty">
-          <h2>No events available yet</h2>
-          <p>Please check back later for new events.</p>
+      {/* Skeleton Loading State */}
+      {loading && (
+        <section className="events-grid">
+          {[1, 2, 3, 4].map((n) => (
+            <article className="event-card skeleton-card" key={n}>
+              <div className="skeleton-row header-shimmer"></div>
+              <div className="skeleton-row title-shimmer"></div>
+              <div className="skeleton-row desc-shimmer"></div>
+              <div className="skeleton-row desc-shimmer short"></div>
+              <div className="skeleton-details">
+                <div className="skeleton-row meta-shimmer"></div>
+                <div className="skeleton-row meta-shimmer"></div>
+                <div className="skeleton-row meta-shimmer"></div>
+              </div>
+              <div className="skeleton-row button-shimmer"></div>
+            </article>
+          ))}
         </section>
       )}
 
-      {!loading && !error && events.length > 0 && (
+      {/* Empty State When No Events Match */}
+      {!loading && !error && filteredEvents.length === 0 && (
+        <section className="events-empty">
+          <div className="empty-icon-wrap" aria-hidden="true">
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="8" y1="12" x2="16" y2="12"></line></svg>
+          </div>
+          <h2>No matching events found</h2>
+          <p>
+            {searchQuery || activeFilter !== "all"
+              ? "Try adjusting your search terms or clearing active filters."
+              : "Check back later for newly announced experiences."}
+          </p>
+          {(searchQuery || activeFilter !== "all") && (
+            <button
+              className="reset-filters-button"
+              onClick={() => {
+                setSearchQuery("");
+                setActiveFilter("all");
+              }}
+            >
+              Reset Filters
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* Events Grid */}
+      {!loading && !error && filteredEvents.length > 0 && (
         <section className="events-grid">
-          {events.map((event) => {
+          {filteredEvents.map((event, index) => {
             const past = hasEventPassed(event);
             const isRegistering = registeringEventId === event.id;
-            const spotsLeft = event.spots_left !== undefined ? event.spots_left : event.capacity - (event.registered_count || 0);
+            const isCelebrated = justRegisteredId === event.id;
+            const capacity = event.capacity || 1;
+            const registeredCount = event.registered_count || 0;
+            const spotsLeft =
+              event.spots_left !== undefined
+                ? event.spots_left
+                : Math.max(0, capacity - registeredCount);
             const isSoldOut = spotsLeft <= 0;
+            const fillRatio = Math.min(1, registeredCount / capacity);
+            const isAlmostFull = !past && !isSoldOut && spotsLeft / capacity <= 0.2;
+            const countdownText = !past ? getCountdownText(event) : null;
 
             return (
-              <article className="event-card" key={event.id}>
+              <article
+                className={`event-card ${past ? "is-past" : ""} ${isCelebrated ? "celebrating" : ""}`}
+                key={event.id}
+                style={{ animationDelay: `${index * 60}ms` }}
+              >
+                {/* Diagonal Ended Ribbon for Past Events */}
+                {past && (
+                  <div className="ended-ribbon-wrapper" aria-hidden="true">
+                    <span className="ended-ribbon">ENDED</span>
+                  </div>
+                )}
+
                 <div className="event-card-header">
-                  <span
-                    className={`event-status ${
-                      past ? "past" : isSoldOut ? "sold-out" : "upcoming"
-                    }`}
-                  >
-                    {past ? "Past event" : isSoldOut ? "Sold Out" : "Upcoming"}
-                  </span>
+                  <div className="status-badges-group">
+                    <span
+                      className={`event-status ${
+                        past ? "past" : isSoldOut ? "sold-out" : "upcoming"
+                      }`}
+                    >
+                      {past ? "Past event" : isSoldOut ? "Sold Out" : "Upcoming"}
+                    </span>
+                    {isAlmostFull && (
+                      <span className="badge-almost-full">
+                        Almost Full
+                      </span>
+                    )}
+                  </div>
 
                   <span className="event-price">
                     {formatPrice(event.price)}
@@ -213,50 +399,83 @@ function Events() {
 
                 <h2>{event.title}</h2>
 
+                {countdownText && (
+                  <div className="countdown-pill" aria-label={countdownText}>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                    <span>{countdownText}</span>
+                  </div>
+                )}
+
                 <p className="event-description">
                   {event.description}
                 </p>
 
                 <div className="event-details">
                   <p>
-                    <span aria-hidden="true">📅</span>
+                    <span className="detail-icon" aria-hidden="true">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                    </span>
                     <span>
                       {formatDate(event.date)} · {formatTime(event.time)}
                     </span>
                   </p>
 
                   <p>
-                    <span aria-hidden="true">📍</span>
+                    <span className="detail-icon" aria-hidden="true">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+                    </span>
                     <span>{event.venue}</span>
                   </p>
 
                   <p>
-                    <span aria-hidden="true">👥</span>
+                    <span className="detail-icon" aria-hidden="true">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                    </span>
                     <span>
-                      {event.registered_count ?? 0} registered / {event.capacity} total
+                      {registeredCount} registered / {capacity} total
                     </span>
                   </p>
 
                   <p>
-                    <span aria-hidden="true">🎟️</span>
+                    <span className="detail-icon" aria-hidden="true">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>
+                    </span>
                     <span>
                       {isSoldOut ? "0 spots left (Sold Out)" : `${spotsLeft} spots left`}
                     </span>
                   </p>
+
+                  {/* Capacity Progress Bar */}
+                  <div className="capacity-bar-container" title={`${Math.round(fillRatio * 100)}% capacity filled`}>
+                    <div
+                      className={`capacity-bar-fill ${isAlmostFull ? "is-critical" : isSoldOut ? "is-full" : ""}`}
+                      style={{ width: `${Math.round(fillRatio * 100)}%` }}
+                    />
+                  </div>
                 </div>
 
                 <button
-                  className="register-button"
+                  className={`register-button ${isCelebrated ? "is-success-btn" : ""}`}
                   onClick={() => handleRegister(event)}
                   disabled={past || isSoldOut || isRegistering}
                 >
-                  {isRegistering
-                    ? "Registering..."
-                    : past
-                    ? "Event has ended"
-                    : isSoldOut
-                    ? "Sold Out"
-                    : "Register"}
+                  {isRegistering ? (
+                    <span className="btn-loading-content">
+                      <span className="btn-spinner" aria-hidden="true"></span>
+                      Registering...
+                    </span>
+                  ) : isCelebrated ? (
+                    <span className="btn-success-content">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                      Registered!
+                    </span>
+                  ) : past ? (
+                    "Event has ended"
+                  ) : isSoldOut ? (
+                    "Sold Out"
+                  ) : (
+                    "Register"
+                  )}
                 </button>
               </article>
             );
@@ -268,3 +487,4 @@ function Events() {
 }
 
 export default Events;
+
