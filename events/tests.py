@@ -264,3 +264,36 @@ class EventHubAPITests(APITestCase):
         response = self.client.delete(f"/events/registrations/{reg.id}/")
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
+    # 16. Full event accepts a new registration after cancellation frees a seat.
+    def test_freed_seat_allows_new_user_registration(self):
+        # future_event has capacity=1. user1 registers, making it full.
+        reg1 = Registration.objects.create(user=self.user1, event=self.future_event)
+
+        # user2 attempts to register and gets rejected (400 full)
+        self.client.force_authenticate(user=self.user2)
+        full_res = self.client.post(
+            "/events/register/",
+            {"event": self.future_event.id},
+            format="json",
+        )
+        self.assertEqual(full_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("full", str(full_res.data))
+
+        # user1 cancels their registration
+        self.client.force_authenticate(user=self.user1)
+        del_res = self.client.delete(f"/events/registrations/{reg1.id}/")
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
+
+        # user2 can now successfully register for the freed seat
+        self.client.force_authenticate(user=self.user2)
+        success_res = self.client.post(
+            "/events/register/",
+            {"event": self.future_event.id},
+            format="json",
+        )
+        self.assertEqual(success_res.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(
+            Registration.objects.filter(user=self.user2, event=self.future_event).exists()
+        )
+
+
