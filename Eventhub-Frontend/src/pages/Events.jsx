@@ -454,29 +454,44 @@ function Events() {
                   </div>
                 </div>
 
-                <button
-                  className={`register-button ${isCelebrated ? "is-success-btn" : ""}`}
-                  onClick={() => handleRegister(event)}
-                  disabled={past || isSoldOut || isRegistering}
-                >
-                  {isRegistering ? (
-                    <span className="btn-loading-content">
-                      <span className="btn-spinner" aria-hidden="true"></span>
-                      Registering...
-                    </span>
-                  ) : isCelebrated ? (
-                    <span className="btn-success-content">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                      Registered!
-                    </span>
-                  ) : past ? (
-                    "Event has ended"
-                  ) : isSoldOut ? (
-                    "Sold Out"
-                  ) : (
-                    "Register"
+                <div className="event-card-actions">
+                  {event.is_owner && (
+                    <button
+                      className="edit-event-btn"
+                      onClick={() => navigate(`/edit-event/${event.id}`, { state: { event } })}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                      </svg>
+                      Edit
+                    </button>
                   )}
-                </button>
+
+                  <button
+                    className={`register-button ${isCelebrated ? "is-success-btn" : ""}`}
+                    onClick={() => handleRegister(event)}
+                    disabled={past || isSoldOut || isRegistering}
+                  >
+                    {isRegistering ? (
+                      <span className="btn-loading-content">
+                        <span className="btn-spinner" aria-hidden="true"></span>
+                        Registering...
+                      </span>
+                    ) : isCelebrated ? (
+                      <span className="btn-success-content">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                        Registered!
+                      </span>
+                    ) : past ? (
+                      "Event has ended"
+                    ) : isSoldOut ? (
+                      "Sold Out"
+                    ) : (
+                      "Register"
+                    )}
+                  </button>
+                </div>
               </article>
             );
           })}

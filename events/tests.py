@@ -392,4 +392,147 @@ class EventRegistrationConcurrencyTests(APITransactionTestCase):
         self.assertEqual(db_registrations.count(), 1)
 
 
+class EditEventAPITests(APITestCase):
+    def setUp(self):
+        self.creator = User.objects.create_user(
+            username="creator", password="password123"
+        )
+        self.other_user = User.objects.create_user(
+            username="other_user", password="password123"
+        )
+        self.registrant = User.objects.create_user(
+            username="registrant", password="password123"
+        )
+
+        tomorrow = timezone.now().date() + timedelta(days=2)
+        self.future_event = Event.objects.create(
+            creator=self.creator,
+            title="Future Event",
+            description="Initial description",
+            date=tomorrow,
+            time=time(14, 0),
+            venue="Hall A",
+            capacity=10,
+            price=25.00,
+        )
+
+        yesterday = timezone.now().date() - timedelta(days=1)
+        self.past_event = Event.objects.create(
+            creator=self.creator,
+            title="Past Event",
+            description="Started event description",
+            date=yesterday,
+            time=time(10, 0),
+            venue="Hall B",
+            capacity=10,
+            price=15.00,
+        )
+
+    # 1. Successful event update by its creator
+    def test_successful_event_update_by_creator(self):
+        self.client.force_authenticate(user=self.creator)
+        response = self.client.patch(
+            f"/events/{self.future_event.id}/",
+            {"title": "Updated Title", "venue": "New Venue"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.future_event.refresh_from_db()
+        self.assertEqual(self.future_event.title, "Updated Title")
+        self.assertEqual(self.future_event.venue, "New Venue")
+        self.assertTrue(response.data["is_owner"])
+
+    # 2. Update attempt by another authenticated user
+    def test_update_attempt_by_non_creator_forbidden(self):
+        self.client.force_authenticate(user=self.other_user)
+        response = self.client.patch(
+            f"/events/{self.future_event.id}/",
+            {"title": "Hacked Title"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.future_event.refresh_from_db()
+        self.assertEqual(self.future_event.title, "Future Event")
+
+    # 3. Update attempt by an unauthenticated user
+    def test_update_attempt_by_unauthenticated_user_unauthorized(self):
+        response = self.client.patch(
+            f"/events/{self.future_event.id}/",
+            {"title": "Anonymous Edit"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.future_event.refresh_from_db()
+        self.assertEqual(self.future_event.title, "Future Event")
+
+    # 4. Capacity reduction below existing registration count
+    def test_capacity_reduction_below_registration_count_rejected(self):
+        # Register 3 users
+        for i in range(3):
+            u = User.objects.create_user(f"reg_user_{i}", "password123")
+            Registration.objects.create(user=u, event=self.future_event)
+
+        self.client.force_authenticate(user=self.creator)
+        # Attempt to set capacity to 2 (below 3)
+        response = self.client.patch(
+            f"/events/{self.future_event.id}/",
+            {"capacity": 2},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("capacity", response.data)
+        self.future_event.refresh_from_db()
+        self.assertEqual(self.future_event.capacity, 10)
+
+        # Setting capacity equal to or greater than registration count succeeds
+        response_valid = self.client.patch(
+            f"/events/{self.future_event.id}/",
+            {"capacity": 3},
+            format="json",
+        )
+        self.assertEqual(response_valid.status_code, status.HTTP_200_OK)
+        self.future_event.refresh_from_db()
+        self.assertEqual(self.future_event.capacity, 3)
+
+    # 5. Editing an event that has already started
+    def test_editing_started_event_rejected(self):
+        self.client.force_authenticate(user=self.creator)
+        response = self.client.patch(
+            f"/events/{self.past_event.id}/",
+            {"title": "Cannot Edit"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("started", str(response.data))
+        self.past_event.refresh_from_db()
+        self.assertEqual(self.past_event.title, "Past Event")
+
+    # 6. Creator field cannot be changed through API
+    def test_creator_cannot_be_changed_through_api(self):
+        self.client.force_authenticate(user=self.creator)
+        response = self.client.patch(
+            f"/events/{self.future_event.id}/",
+            {"creator": self.other_user.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.future_event.refresh_from_db()
+        self.assertEqual(self.future_event.creator, self.creator)
+
+    # 7. Event date cannot be changed to past date
+    def test_date_cannot_be_changed_to_past(self):
+        yesterday = timezone.now().date() - timedelta(days=2)
+        self.client.force_authenticate(user=self.creator)
+        response = self.client.patch(
+            f"/events/{self.future_event.id}/",
+            {"date": str(yesterday)},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("date", response.data)
+        self.future_event.refresh_from_db()
+        self.assertNotEqual(self.future_event.date, yesterday)
+
+
+
 

@@ -1185,6 +1185,46 @@ button {
   border: 1.5px solid var(--warm-cream-beige);
 }
 
+.event-card-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: auto;
+  align-items: center;
+}
+
+.event-card-actions .register-button {
+  flex: 1;
+  margin-top: 0;
+}
+
+.edit-event-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(232, 210, 181, 0.12);
+  color: var(--warm-cream-beige);
+  border: 1.5px solid rgba(232, 210, 181, 0.35);
+  padding: 12px 18px;
+  border-radius: 50px;
+  font-size: 1.05rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+
+.edit-event-btn:hover {
+  background: var(--warm-cream-beige);
+  color: var(--deep-burgundy);
+  border-color: var(--warm-cream-beige);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+.edit-event-btn svg {
+  flex-shrink: 0;
+}
+
 @media (max-width: 650px) {
   .events-header,
   .registrations-header {
