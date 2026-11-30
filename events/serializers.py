@@ -10,11 +10,18 @@ from .models import Event, Registration
 class EventSerializer(serializers.ModelSerializer):
     registered_count = serializers.IntegerField(read_only=True, default=0)
     spots_left = serializers.IntegerField(read_only=True, default=0)
+    is_owner = serializers.SerializerMethodField()
 
     class Meta:
         model = Event
         fields = "__all__"
         read_only_fields = ["creator"]
+
+    def get_is_owner(self, obj):
+        request = self.context.get("request")
+        if request and request.user and request.user.is_authenticated:
+            return obj.creator_id == request.user.id
+        return False
 
 
 class RegistrationSerializer(serializers.ModelSerializer):

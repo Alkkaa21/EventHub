@@ -39,6 +39,15 @@ function App() {
             </ProtectedRoute>
           }
         />
+
+        <Route
+          path="/edit-event/:id"
+          element={
+            <ProtectedRoute>
+              <CreateEvent />
+            </ProtectedRoute>
+          }
+        />
       </Routes>
     </BrowserRouter>
   );
