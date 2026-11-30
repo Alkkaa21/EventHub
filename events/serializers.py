@@ -23,6 +23,52 @@ class EventSerializer(serializers.ModelSerializer):
             return obj.creator_id == request.user.id
         return False
 
+    def validate(self, attrs):
+        # 1. If updating an existing event instance
+        instance = getattr(self, "instance", None)
+
+        if instance is not None:
+            # Check if event has already started
+            current_date = instance.date
+            current_time = instance.time
+            current_start = timezone.make_aware(
+                datetime.combine(current_date, current_time),
+                timezone.get_current_timezone(),
+            )
+            if current_start <= timezone.now():
+                raise serializers.ValidationError(
+                    {"detail": "Cannot edit an event that has already started."}
+                )
+
+            # Capacity validation
+            if "capacity" in attrs:
+                new_capacity = attrs["capacity"]
+                current_registration_count = Registration.objects.filter(event=instance).count()
+                if new_capacity < current_registration_count:
+                    raise serializers.ValidationError(
+                        {
+                            "capacity": [
+                                f"Capacity cannot be less than the current registration count ({current_registration_count})."
+                            ]
+                        }
+                    )
+
+        # 2. Date and Time validation (applicable to both creation and update)
+        check_date = attrs.get("date", getattr(instance, "date", None))
+        check_time = attrs.get("time", getattr(instance, "time", None))
+
+        if check_date is not None and check_time is not None:
+            new_event_datetime = timezone.make_aware(
+                datetime.combine(check_date, check_time),
+                timezone.get_current_timezone(),
+            )
+            if new_event_datetime <= timezone.now():
+                raise serializers.ValidationError(
+                    {"date": ["Event date and time cannot be set to the past."]}
+                )
+
+        return attrs
+
 
 class RegistrationSerializer(serializers.ModelSerializer):
     event_title = serializers.CharField(source="event.title", read_only=True)

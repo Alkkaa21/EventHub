@@ -117,7 +117,7 @@ function Events() {
   useEffect(() => {
     async function fetchEvents() {
       try {
-        const response = await fetch(EVENTS_URL);
+        const response = await apiFetch(EVENTS_URL);
         await throwIfNotOk(response);
 
         const data = await response.json();
