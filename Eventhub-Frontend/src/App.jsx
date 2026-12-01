@@ -5,6 +5,7 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import Login from "./pages/Login";
 import Events from "./pages/Events";
 import MyRegistrations from "./pages/MyRegistrations";
+import MyEvents from "./pages/MyEvents";
 import CreateEvent from "./pages/CreateEvent";
 
 function App() {
@@ -27,6 +28,15 @@ function App() {
           element={
             <ProtectedRoute>
               <MyRegistrations />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/my-events"
+          element={
+            <ProtectedRoute>
+              <MyEvents />
             </ProtectedRoute>
           }
         />

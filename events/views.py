@@ -56,13 +56,53 @@ class EventDetailUpdateView(APIView):
 
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    def delete(self, request, id):
+        with transaction.atomic():
+            event = get_object_or_404(
+                Event.objects.select_for_update(),
+                id=id,
+            )
+            self.check_object_permissions(request, event)
+
+            if Registration.objects.filter(event=event).exists():
+                return Response(
+                    {"detail": "Cannot delete an event with existing registrations."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            event_datetime = timezone.make_aware(
+                datetime.combine(event.date, event.time),
+                timezone.get_current_timezone(),
+            )
+            if event_datetime <= timezone.now():
+                return Response(
+                    {"detail": "Cannot delete an event that has already started."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            event.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _annotated_events_queryset():
+    return Event.objects.annotate(
+        registered_count=Count("registration"),
+        spots_left=F("capacity") - Count("registration"),
+    ).order_by("date", "time")
+
 
 class EventListView(APIView):
     def get(self, request):
-        events = Event.objects.annotate(
-            registered_count=Count("registration"),
-            spots_left=F("capacity") - Count("registration"),
-        ).order_by("date", "time")
+        events = _annotated_events_queryset()
+        serializer = EventSerializer(events, many=True, context={"request": request})
+        return Response(serializer.data)
+
+
+class MyEventsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        events = _annotated_events_queryset().filter(creator=request.user)
         serializer = EventSerializer(events, many=True, context={"request": request})
         return Response(serializer.data)
 

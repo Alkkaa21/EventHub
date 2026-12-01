@@ -110,12 +110,21 @@ function MyRegistrations() {
           </p>
         </div>
 
-        <button
-          className="back-button"
-          onClick={() => navigate("/events")}
-        >
-          ← Back to Events
-        </button>
+        <div className="events-actions">
+          <button
+            className="secondary-button"
+            onClick={() => navigate("/my-events")}
+          >
+            My Events
+          </button>
+
+          <button
+            className="back-button"
+            onClick={() => navigate("/events")}
+          >
+            ← Back to Events
+          </button>
+        </div>
       </header>
 
       {feedbackMessage && (
