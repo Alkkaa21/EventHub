@@ -235,6 +235,13 @@ function Events() {
         <div className="events-actions">
           <button
             className="secondary-button"
+            onClick={() => navigate("/my-events")}
+          >
+            My Events
+          </button>
+
+          <button
+            className="secondary-button"
             onClick={() => navigate("/my-registrations")}
           >
             My Registrations

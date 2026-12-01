@@ -534,5 +534,122 @@ class EditEventAPITests(APITestCase):
         self.assertNotEqual(self.future_event.date, yesterday)
 
 
+class DeleteAndMyEventsAPITests(APITestCase):
+    def setUp(self):
+        self.creator = User.objects.create_user(
+            username="creator_del", password="password123"
+        )
+        self.other_user = User.objects.create_user(
+            username="other_del", password="password123"
+        )
+        self.registrant = User.objects.create_user(
+            username="registrant_del", password="password123"
+        )
+
+        tomorrow = timezone.now().date() + timedelta(days=2)
+        self.creator_event = Event.objects.create(
+            creator=self.creator,
+            title="Creator Future Event",
+            description="Owned by creator",
+            date=tomorrow,
+            time=time(15, 0),
+            venue="Studio A",
+            capacity=10,
+            price=20.00,
+        )
+        self.other_event = Event.objects.create(
+            creator=self.other_user,
+            title="Other User Event",
+            description="Owned by other user",
+            date=tomorrow,
+            time=time(16, 0),
+            venue="Studio B",
+            capacity=15,
+            price=0.00,
+        )
+
+        yesterday = timezone.now().date() - timedelta(days=1)
+        self.started_event = Event.objects.create(
+            creator=self.creator,
+            title="Started Event",
+            description="Already started",
+            date=yesterday,
+            time=time(10, 0),
+            venue="Old Studio",
+            capacity=5,
+            price=0.00,
+        )
+
+    # 1. Successful deletion of an event without registrations
+    def test_delete_event_without_registrations_returns_204(self):
+        self.client.force_authenticate(user=self.creator)
+        response = self.client.delete(f"/events/{self.creator_event.id}/")
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Event.objects.filter(id=self.creator_event.id).exists())
+
+    # 2. Deletion by a non-owner
+    def test_delete_event_by_non_owner_returns_403(self):
+        self.client.force_authenticate(user=self.other_user)
+        response = self.client.delete(f"/events/{self.creator_event.id}/")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Event.objects.filter(id=self.creator_event.id).exists())
+
+    # 3. Deletion of an event with existing registrations
+    def test_delete_event_with_registrations_returns_400(self):
+        reg = Registration.objects.create(
+            user=self.registrant, event=self.creator_event
+        )
+        self.client.force_authenticate(user=self.creator)
+        response = self.client.delete(f"/events/{self.creator_event.id}/")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("registrations", str(response.data).lower())
+        self.assertTrue(Event.objects.filter(id=self.creator_event.id).exists())
+        self.assertTrue(Registration.objects.filter(id=reg.id).exists())
+
+    # 4. Deletion by an unauthenticated user
+    def test_delete_event_unauthenticated_returns_401(self):
+        response = self.client.delete(f"/events/{self.creator_event.id}/")
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertTrue(Event.objects.filter(id=self.creator_event.id).exists())
+
+    # 5. Deletion of a nonexistent event
+    def test_delete_nonexistent_event_returns_404(self):
+        self.client.force_authenticate(user=self.creator)
+        response = self.client.delete("/events/999999/")
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    # 6. Deletion of an event that has already started is rejected
+    def test_delete_started_event_returns_400(self):
+        self.client.force_authenticate(user=self.creator)
+        response = self.client.delete(f"/events/{self.started_event.id}/")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("started", str(response.data).lower())
+        self.assertTrue(Event.objects.filter(id=self.started_event.id).exists())
+
+    # 7. My Events endpoint returns only events created by the logged-in user
+    def test_my_events_returns_only_creators_events(self):
+        Registration.objects.create(user=self.registrant, event=self.creator_event)
+        self.client.force_authenticate(user=self.creator)
+        response = self.client.get("/events/my-events/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        returned_ids = {ev["id"] for ev in response.data}
+        self.assertEqual(
+            returned_ids, {self.creator_event.id, self.started_event.id}
+        )
+        self.assertNotIn(self.other_event.id, returned_ids)
+
+        creator_ev_data = next(
+            ev for ev in response.data if ev["id"] == self.creator_event.id
+        )
+        self.assertEqual(creator_ev_data["registered_count"], 1)
+        self.assertEqual(creator_ev_data["spots_left"], 9)
+        self.assertTrue(creator_ev_data["is_owner"])
+
+    def test_my_events_unauthenticated_returns_401(self):
+        response = self.client.get("/events/my-events/")
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+
 
 
