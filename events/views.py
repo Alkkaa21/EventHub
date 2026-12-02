@@ -1,9 +1,10 @@
 from datetime import datetime
 
 from django.db import transaction
-from django.db.models import Count, F
+from django.db.models import Count, F, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -84,16 +85,127 @@ class EventDetailUpdateView(APIView):
             return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+EVENT_ORDERING_MAP = {
+    "date": ("date", "time", "id"),
+    "-date": ("-date", "-time", "-id"),
+}
+
+
 def _annotated_events_queryset():
     return Event.objects.annotate(
         registered_count=Count("registration"),
         spots_left=F("capacity") - Count("registration"),
-    ).order_by("date", "time")
+    ).order_by(*EVENT_ORDERING_MAP["date"])
+
+
+def _parse_date_param(raw_value):
+    """Parse a YYYY-MM-DD query parameter, returning None if invalid."""
+    try:
+        return parse_date(raw_value)
+    except ValueError:
+        return None
+
+
+def _parse_bool_param(raw_value):
+    """Parse a boolean query parameter ('true'/'false'), raising ValueError if invalid."""
+    lowered = raw_value.strip().lower()
+    if lowered == "true":
+        return True
+    if lowered == "false":
+        return False
+    raise ValueError("Invalid boolean value. Expected 'true' or 'false'.")
+
+
+def _filter_and_order_events(queryset, query_params):
+    """Validate query parameters and apply ORM filtering and ordering."""
+    errors = {}
+
+    search = query_params.get("search", "").strip()
+    raw_date_from = query_params.get("date_from", "").strip()
+    raw_date_to = query_params.get("date_to", "").strip()
+    raw_free = query_params.get("free", "").strip()
+    raw_upcoming = query_params.get("upcoming", "").strip()
+    raw_ordering = query_params.get("ordering", "").strip()
+
+    date_from = None
+    if raw_date_from:
+        date_from = _parse_date_param(raw_date_from)
+        if date_from is None:
+            errors["date_from"] = ["Invalid date format. Expected YYYY-MM-DD."]
+
+    date_to = None
+    if raw_date_to:
+        date_to = _parse_date_param(raw_date_to)
+        if date_to is None:
+            errors["date_to"] = ["Invalid date format. Expected YYYY-MM-DD."]
+
+    if date_from is not None and date_to is not None and date_from > date_to:
+        errors["date_from"] = ["Start date cannot be after end date."]
+
+    free_flag = None
+    if raw_free:
+        try:
+            free_flag = _parse_bool_param(raw_free)
+        except ValueError as exc:
+            errors["free"] = [str(exc)]
+
+    upcoming_flag = None
+    if raw_upcoming:
+        try:
+            upcoming_flag = _parse_bool_param(raw_upcoming)
+        except ValueError as exc:
+            errors["upcoming"] = [str(exc)]
+
+    order_fields = EVENT_ORDERING_MAP["date"]
+    if raw_ordering:
+        if raw_ordering not in EVENT_ORDERING_MAP:
+            errors["ordering"] = [
+                "Invalid ordering value. Allowed values: 'date', '-date'."
+            ]
+        else:
+            order_fields = EVENT_ORDERING_MAP[raw_ordering]
+
+    if errors:
+        return None, errors
+
+    if search:
+        queryset = queryset.filter(
+            Q(title__icontains=search) | Q(description__icontains=search)
+        )
+
+    if date_from is not None:
+        queryset = queryset.filter(date__gte=date_from)
+
+    if date_to is not None:
+        queryset = queryset.filter(date__lte=date_to)
+
+    if free_flag is True:
+        queryset = queryset.filter(price=0)
+    elif free_flag is False:
+        queryset = queryset.filter(price__gt=0)
+
+    if upcoming_flag is not None:
+        now = timezone.localtime(timezone.now())
+        today = now.date()
+        current_time = now.time()
+        if upcoming_flag is True:
+            queryset = queryset.filter(
+                Q(date__gt=today) | Q(date=today, time__gt=current_time)
+            )
+        else:
+            queryset = queryset.filter(
+                Q(date__lt=today) | Q(date=today, time__lte=current_time)
+            )
+
+    return queryset.order_by(*order_fields), None
 
 
 class EventListView(APIView):
     def get(self, request):
-        events = _annotated_events_queryset()
+        queryset = _annotated_events_queryset()
+        events, errors = _filter_and_order_events(queryset, request.query_params)
+        if errors is not None:
+            return Response(errors, status=status.HTTP_400_BAD_REQUEST)
         serializer = EventSerializer(events, many=True, context={"request": request})
         return Response(serializer.data)
 

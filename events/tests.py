@@ -650,6 +650,181 @@ class DeleteAndMyEventsAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
 
+class EventSearchFilterOrderingAPITests(APITestCase):
+    def setUp(self):
+        self.creator = User.objects.create_user(
+            username="filter_creator", password="password123"
+        )
+        today = timezone.localtime(timezone.now()).date()
+        self.past_date = today - timedelta(days=5)
+        self.near_date = today + timedelta(days=2)
+        self.mid_date = today + timedelta(days=5)
+        self.far_date = today + timedelta(days=10)
+
+        self.past_free = Event.objects.create(
+            creator=self.creator,
+            title="Past Python Meetup",
+            description="Retrospective on Django",
+            date=self.past_date,
+            time=time(10, 0),
+            venue="Old Hall",
+            capacity=30,
+            price=0.00,
+        )
+        self.near_paid = Event.objects.create(
+            creator=self.creator,
+            title="Django Summit",
+            description="Deep dive into ORM and APIs",
+            date=self.near_date,
+            time=time(9, 0),
+            venue="Center A",
+            capacity=100,
+            price=49.99,
+        )
+        self.mid_free = Event.objects.create(
+            creator=self.creator,
+            title="Community Design Workshop",
+            description="Learn Django templates and React",
+            date=self.mid_date,
+            time=time(14, 0),
+            venue="Studio B",
+            capacity=25,
+            price=0.00,
+        )
+        self.far_free = Event.objects.create(
+            creator=self.creator,
+            title="Python Open Source Hackday",
+            description="Free coding sprint for everyone",
+            date=self.far_date,
+            time=time(11, 0),
+            venue="Hub C",
+            capacity=50,
+            price=0.00,
+        )
+
+    def test_search_by_event_title(self):
+        response = self.client.get("/events/", {"search": "python"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        titles = [ev["title"] for ev in response.data]
+        self.assertEqual(
+            titles,
+            ["Past Python Meetup", "Python Open Source Hackday"],
+        )
+
+    def test_search_by_event_description(self):
+        response = self.client.get("/events/", {"search": "django"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = {ev["id"] for ev in response.data}
+        self.assertEqual(
+            ids,
+            {self.past_free.id, self.near_paid.id, self.mid_free.id},
+        )
+
+    def test_filter_free_events(self):
+        response = self.client.get("/events/", {"free": "true"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [ev["id"] for ev in response.data]
+        self.assertEqual(
+            ids,
+            [self.past_free.id, self.mid_free.id, self.far_free.id],
+        )
+        self.assertNotIn(self.near_paid.id, ids)
+
+    def test_filter_upcoming_events(self):
+        response = self.client.get("/events/", {"upcoming": "true"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [ev["id"] for ev in response.data]
+        self.assertEqual(
+            ids,
+            [self.near_paid.id, self.mid_free.id, self.far_free.id],
+        )
+        self.assertNotIn(self.past_free.id, ids)
+
+    def test_filter_by_date_range(self):
+        response = self.client.get(
+            "/events/",
+            {
+                "date_from": str(self.near_date),
+                "date_to": str(self.mid_date),
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [ev["id"] for ev in response.data]
+        self.assertEqual(ids, [self.near_paid.id, self.mid_free.id])
+
+    def test_combining_multiple_filters_and_ordering(self):
+        response = self.client.get(
+            "/events/",
+            {
+                "search": "django",
+                "free": "true",
+                "upcoming": "true",
+                "date_from": str(self.near_date),
+                "date_to": str(self.far_date),
+                "ordering": "-date",
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [ev["id"] for ev in response.data]
+        self.assertEqual(ids, [self.mid_free.id])
+
+    def test_ordering_date_ascending_and_descending(self):
+        asc_res = self.client.get("/events/", {"ordering": "date"})
+        self.assertEqual(asc_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [ev["id"] for ev in asc_res.data],
+            [
+                self.past_free.id,
+                self.near_paid.id,
+                self.mid_free.id,
+                self.far_free.id,
+            ],
+        )
+
+        desc_res = self.client.get("/events/", {"ordering": "-date"})
+        self.assertEqual(desc_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [ev["id"] for ev in desc_res.data],
+            [
+                self.far_free.id,
+                self.mid_free.id,
+                self.near_paid.id,
+                self.past_free.id,
+            ],
+        )
+
+    def test_invalid_filter_values_return_400(self):
+        invalid_cases = [
+            {"date_from": "not-a-date"},
+            {"date_to": "2026-02-30"},
+            {"date_from": str(self.far_date), "date_to": str(self.near_date)},
+            {"free": "maybe"},
+            {"upcoming": "123"},
+            {"ordering": "price"},
+        ]
+        for params in invalid_cases:
+            response = self.client.get("/events/", params)
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_400_BAD_REQUEST,
+                f"Expected 400 for params={params}, got {response.status_code}",
+            )
+
+    def test_filtered_event_list_uses_single_query(self):
+        with self.assertNumQueries(1):
+            response = self.client.get(
+                "/events/",
+                {
+                    "search": "python",
+                    "free": "true",
+                    "upcoming": "true",
+                    "ordering": "-date",
+                },
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+
+
 
 
 
