@@ -1,5 +1,5 @@
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api";
 import { throwIfNotOk, getErrorMessage, ApiError } from "../errors";
@@ -92,9 +92,28 @@ function Events() {
   const [registeringEventId, setRegisteringEventId] = useState(null);
   const [justRegisteredId, setJustRegisteredId] = useState(null);
 
-  // Filter and search state
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeFilter, setActiveFilter] = useState("all"); // 'all', 'upcoming', 'past', 'free', 'paid'
+  // Filter, search, and sorting state (independent controls)
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [freeOnly, setFreeOnly] = useState(false);
+  const [upcomingOnly, setUpcomingOnly] = useState(false);
+  const [ordering, setOrdering] = useState("date");
+
+  const hasInvalidDateRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
+  const validationError = hasInvalidDateRange
+    ? "Start date cannot be after end date."
+    : "";
+  const displayError = validationError || error;
+  const hasActiveFilters = Boolean(
+    searchInput.trim() ||
+      debouncedSearch ||
+      dateFrom ||
+      dateTo ||
+      freeOnly ||
+      upcomingOnly
+  );
 
   function addToast(message, type = "success") {
     const id = Date.now() + Math.random();
@@ -114,23 +133,76 @@ function Events() {
     navigate("/");
   }
 
+  function handleClearSearch() {
+    setSearchInput("");
+    setDebouncedSearch("");
+  }
+
+  function handleResetFilters() {
+    setSearchInput("");
+    setDebouncedSearch("");
+    setDateFrom("");
+    setDateTo("");
+    setFreeOnly(false);
+    setUpcomingOnly(false);
+    setOrdering("date");
+  }
+
+  // 300 ms debounce for search input
   useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === debouncedSearch) return;
+
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [searchInput, debouncedSearch]);
+
+  // Build API URL with URLSearchParams whenever active query parameters change
+  const requestUrl = (() => {
+    const params = new URLSearchParams();
+    if (debouncedSearch) params.set("search", debouncedSearch);
+    if (dateFrom) params.set("date_from", dateFrom);
+    if (dateTo) params.set("date_to", dateTo);
+    if (freeOnly) params.set("free", "true");
+    if (upcomingOnly) params.set("upcoming", "true");
+    if (ordering) params.set("ordering", ordering);
+
+    const queryString = params.toString();
+    return queryString ? `${EVENTS_URL}?${queryString}` : EVENTS_URL;
+  })();
+
+  useEffect(() => {
+    if (hasInvalidDateRange) return;
+
+    const controller = new AbortController();
+
     async function fetchEvents() {
       try {
-        const response = await apiFetch(EVENTS_URL);
+        const response = await apiFetch(requestUrl, {
+          signal: controller.signal,
+        });
         await throwIfNotOk(response);
 
         const data = await response.json();
+        setError("");
         setEvents(data);
       } catch (err) {
+        if (err.name === "AbortError") return;
         setError(getErrorMessage(err));
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     }
 
     fetchEvents();
-  }, []);
+
+    return () => controller.abort();
+  }, [requestUrl, hasInvalidDateRange]);
 
   async function handleRegister(event) {
     setRegisteringEventId(event.id);
@@ -172,31 +244,6 @@ function Events() {
       setRegisteringEventId(null);
     }
   }
-
-  // Filter & Search computation
-  const filteredEvents = useMemo(() => {
-    return events.filter((event) => {
-      const past = hasEventPassed(event);
-      const isFree = Number(event.price) === 0;
-
-      // Filter by category
-      if (activeFilter === "upcoming" && past) return false;
-      if (activeFilter === "past" && !past) return false;
-      if (activeFilter === "free" && !isFree) return false;
-      if (activeFilter === "paid" && isFree) return false;
-
-      // Filter by search query
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchesTitle = event.title?.toLowerCase().includes(q);
-        const matchesDesc = event.description?.toLowerCase().includes(q);
-        const matchesVenue = event.venue?.toLowerCase().includes(q);
-        return matchesTitle || matchesDesc || matchesVenue;
-      }
-
-      return true;
-    });
-  }, [events, activeFilter, searchQuery]);
 
   return (
     <main className="events-page">
@@ -261,7 +308,7 @@ function Events() {
       </header>
 
       {/* Search and Filters Toolbar */}
-      <section className="events-toolbar">
+      <section className="events-toolbar" aria-label="Search, filter, and sort events">
         <div className="search-bar-wrapper">
           <span className="search-icon" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -269,15 +316,16 @@ function Events() {
           <input
             type="search"
             className="events-search-input"
-            placeholder="Search by title, description, or venue..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search events by title or description..."
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             aria-label="Search events"
           />
-          {searchQuery && (
+          {searchInput && (
             <button
+              type="button"
               className="search-clear-btn"
-              onClick={() => setSearchQuery("")}
+              onClick={handleClearSearch}
               aria-label="Clear search"
             >
               ×
@@ -285,26 +333,83 @@ function Events() {
           )}
         </div>
 
-        <div className="filter-chips" role="group" aria-label="Event filters">
-          {[
-            { id: "all", label: "All Events" },
-            { id: "upcoming", label: "Upcoming" },
-            { id: "past", label: "Past" },
-            { id: "free", label: "Free" },
-            { id: "paid", label: "Paid" },
-          ].map((chip) => (
+        <div className="filters-controls-row">
+          <div className="date-filters-group">
+            <div className="date-filter-field">
+              <label htmlFor="date-from">From</label>
+              <input
+                id="date-from"
+                type="date"
+                className="filter-date-input"
+                value={dateFrom}
+                max={dateTo || undefined}
+                onChange={(e) => setDateFrom(e.target.value)}
+              />
+            </div>
+
+            <div className="date-filter-field">
+              <label htmlFor="date-to">To</label>
+              <input
+                id="date-to"
+                type="date"
+                className="filter-date-input"
+                value={dateTo}
+                min={dateFrom || undefined}
+                onChange={(e) => setDateTo(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="filter-chips" role="group" aria-label="Event filters">
             <button
-              key={chip.id}
-              className={`filter-chip ${activeFilter === chip.id ? "active" : ""}`}
-              onClick={() => setActiveFilter(chip.id)}
+              type="button"
+              className={`filter-chip ${freeOnly ? "active" : ""}`}
+              aria-pressed={freeOnly}
+              onClick={() => setFreeOnly((prev) => !prev)}
             >
-              {chip.label}
+              Free Events
             </button>
-          ))}
+
+            <button
+              type="button"
+              className={`filter-chip ${upcomingOnly ? "active" : ""}`}
+              aria-pressed={upcomingOnly}
+              onClick={() => setUpcomingOnly((prev) => !prev)}
+            >
+              Upcoming Only
+            </button>
+
+            {(hasActiveFilters || ordering !== "date") && (
+              <button
+                type="button"
+                className="filter-chip filter-chip-reset"
+                onClick={handleResetFilters}
+              >
+                Clear Filters
+              </button>
+            )}
+          </div>
+
+          <div className="sort-control">
+            <label htmlFor="event-ordering">Sort by</label>
+            <select
+              id="event-ordering"
+              className="sort-select"
+              value={ordering}
+              onChange={(e) => setOrdering(e.target.value)}
+            >
+              <option value="date">Date: Earliest first</option>
+              <option value="-date">Date: Latest first</option>
+            </select>
+          </div>
         </div>
       </section>
 
-      {error && <p className="events-error">{error}</p>}
+      {displayError && (
+        <p className="registration-notice events-error" role="alert">
+          {displayError}
+        </p>
+      )}
 
       {/* Skeleton Loading State */}
       {loading && (
@@ -327,24 +432,24 @@ function Events() {
       )}
 
       {/* Empty State When No Events Match */}
-      {!loading && !error && filteredEvents.length === 0 && (
+      {!loading && !displayError && events.length === 0 && (
         <section className="events-empty">
           <div className="empty-icon-wrap" aria-hidden="true">
             <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="8" y1="12" x2="16" y2="12"></line></svg>
           </div>
-          <h2>No matching events found</h2>
+          <h2>
+            {hasActiveFilters ? "No matching events found" : "No events available"}
+          </h2>
           <p>
-            {searchQuery || activeFilter !== "all"
-              ? "Try adjusting your search terms or clearing active filters."
+            {hasActiveFilters
+              ? "Try adjusting your search terms, date range, or clearing active filters."
               : "Check back later for newly announced experiences."}
           </p>
-          {(searchQuery || activeFilter !== "all") && (
+          {hasActiveFilters && (
             <button
+              type="button"
               className="reset-filters-button"
-              onClick={() => {
-                setSearchQuery("");
-                setActiveFilter("all");
-              }}
+              onClick={handleResetFilters}
             >
               Reset Filters
             </button>
@@ -353,9 +458,9 @@ function Events() {
       )}
 
       {/* Events Grid */}
-      {!loading && !error && filteredEvents.length > 0 && (
+      {!loading && !displayError && events.length > 0 && (
         <section className="events-grid">
-          {filteredEvents.map((event, index) => {
+          {events.map((event, index) => {
             const past = hasEventPassed(event);
             const isRegistering = registeringEventId === event.id;
             const isCelebrated = justRegisteredId === event.id;
