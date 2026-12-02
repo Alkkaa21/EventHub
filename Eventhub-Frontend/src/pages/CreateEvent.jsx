@@ -2,6 +2,7 @@ import { apiFetch } from "../api";
 import { throwIfNotOk, getErrorMessage } from "../errors";
 import { useState, useEffect } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
+import Navbar from "../components/Navbar";
 
 const CREATE_API_URL = "http://127.0.0.1:8000/events/create/";
 
@@ -133,142 +134,151 @@ function CreateEvent() {
   }
 
   return (
-    <main className="create-event-page">
-      <section className="create-event-card">
-        <button
-          type="button"
-          className="secondary-button"
-          onClick={() => navigate("/events")}
-        >
-          ← Back to events
-        </button>
+    <div className="page-transition">
+      <Navbar />
+      <main className="form-page-centered">
+        <section className="create-event-card">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => navigate("/events")}
+          >
+            ← Back to events
+          </button>
 
-        <h1>{isEditing ? "Edit Event" : "Create an event"}</h1>
-        <p className="create-event-subtitle">
-          {isEditing
-            ? "Update the details for your event below."
-            : "Share an experience with the EventHub community."}
-        </p>
+          <h1>{isEditing ? "Edit Event" : "Create an event"}</h1>
+          <p className="create-event-subtitle">
+            {isEditing
+              ? "Update the details for your event below."
+              : "Share an experience with the EventHub community."}
+          </p>
 
-        {isFetching ? (
-          <p className="status-text">Loading event details...</p>
-        ) : (
-          <form onSubmit={handleSubmit}>
-            <label htmlFor="title">Event title</label>
-            <input
-              id="title"
-              name="title"
-              value={formData.title}
-              onChange={handleChange}
-              maxLength={200}
-              required
-            />
-
-            <label htmlFor="description">Description</label>
-            <textarea
-              id="description"
-              name="description"
-              value={formData.description}
-              onChange={handleChange}
-              rows={4}
-              required
-            />
-
-            <div className="create-event-row">
+          {isFetching ? (
+            <p className="status-text">Loading event details...</p>
+          ) : (
+            <form onSubmit={handleSubmit}>
               <div>
-                <label htmlFor="date">Date</label>
+                <label htmlFor="title">Event title</label>
                 <input
-                  id="date"
-                  name="date"
-                  type="date"
-                  value={formData.date}
+                  id="title"
+                  name="title"
+                  value={formData.title}
                   onChange={handleChange}
+                  maxLength={200}
                   required
                 />
               </div>
 
               <div>
-                <label htmlFor="time">Time</label>
-                <input
-                  id="time"
-                  name="time"
-                  type="time"
-                  value={formData.time}
+                <label htmlFor="description">Description</label>
+                <textarea
+                  id="description"
+                  name="description"
+                  value={formData.description}
                   onChange={handleChange}
+                  rows={4}
                   required
                 />
               </div>
-            </div>
 
-            <label htmlFor="venue">Venue</label>
-            <input
-              id="venue"
-              name="venue"
-              value={formData.venue}
-              onChange={handleChange}
-              maxLength={255}
-              required
-            />
+              <div className="create-event-row">
+                <div>
+                  <label htmlFor="date">Date</label>
+                  <input
+                    id="date"
+                    name="date"
+                    type="date"
+                    value={formData.date}
+                    onChange={handleChange}
+                    required
+                  />
+                </div>
 
-            <div className="create-event-row">
+                <div>
+                  <label htmlFor="time">Time</label>
+                  <input
+                    id="time"
+                    name="time"
+                    type="time"
+                    value={formData.time}
+                    onChange={handleChange}
+                    required
+                  />
+                </div>
+              </div>
+
               <div>
-                <label htmlFor="capacity">Capacity</label>
+                <label htmlFor="venue">Venue</label>
                 <input
-                  id="capacity"
-                  name="capacity"
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={formData.capacity}
+                  id="venue"
+                  name="venue"
+                  value={formData.venue}
                   onChange={handleChange}
+                  maxLength={255}
                   required
                 />
               </div>
 
-              <div>
-                <label htmlFor="price">Ticket price (₹)</label>
-                <input
-                  id="price"
-                  name="price"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={formData.price}
-                  onChange={handleChange}
-                  required
-                />
+              <div className="create-event-row">
+                <div>
+                  <label htmlFor="capacity">Capacity</label>
+                  <input
+                    id="capacity"
+                    name="capacity"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={formData.capacity}
+                    onChange={handleChange}
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="price">Ticket price (₹)</label>
+                  <input
+                    id="price"
+                    name="price"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={formData.price}
+                    onChange={handleChange}
+                    required
+                  />
+                </div>
               </div>
-            </div>
 
-            {error && (
-              <p className="create-event-error" role="alert">
-                {error}
-              </p>
-            )}
+              {error && (
+                <p className="create-event-error" role="alert">
+                  {error}
+                </p>
+              )}
 
-            {success && (
-              <p className="create-event-success" role="status">
-                {success}
-              </p>
-            )}
+              {success && (
+                <p className="create-event-success" role="status">
+                  {success}
+                </p>
+              )}
 
-            <button
-              type="submit"
-              className="register-button"
-              disabled={isLoading}
-            >
-              {isLoading
-                ? isEditing
-                  ? "Saving changes..."
-                  : "Creating event..."
-                : isEditing
-                ? "Save Changes"
-                : "Create event"}
-            </button>
-          </form>
-        )}
-      </section>
-    </main>
+              <button
+                type="submit"
+                className="register-button"
+                disabled={isLoading}
+              >
+                {isLoading
+                  ? isEditing
+                    ? "Saving changes..."
+                    : "Creating event..."
+                  : isEditing
+                  ? "Save Changes"
+                  : "Create event"}
+              </button>
+            </form>
+          )}
+        </section>
+      </main>
+    </div>
   );
 }
 

@@ -1,13 +1,14 @@
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import Navbar from "../components/Navbar";
 import { apiFetch } from "../api";
 import { throwIfNotOk, getErrorMessage, ApiError } from "../errors";
 
 const EVENTS_URL = "http://127.0.0.1:8000/events/";
 const REGISTER_URL = "http://127.0.0.1:8000/events/register/";
 
-// Format the event date, for example: 30 July 2026
+// Format the event date, for example: 11 Dec 2027
 function formatDate(dateString) {
   if (!dateString) return "Date unavailable";
 
@@ -15,7 +16,7 @@ function formatDate(dateString) {
     "en-IN",
     {
       day: "numeric",
-      month: "long",
+      month: "short",
       year: "numeric",
     }
   );
@@ -125,12 +126,6 @@ function Events() {
 
   function removeToast(id) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  }
-
-  function handleLogout() {
-    localStorage.removeItem("access");
-    localStorage.removeItem("refresh");
-    navigate("/");
   }
 
   function handleClearSearch() {
@@ -246,7 +241,9 @@ function Events() {
   }
 
   return (
-    <main className="events-page">
+    <div className="page-transition">
+      <Navbar />
+
       {/* Toast Notification Container */}
       <div className="toast-container" aria-live="polite">
         {toasts.map((toast) => (
@@ -260,6 +257,7 @@ function Events() {
             </span>
             <span className="toast-message">{toast.message}</span>
             <button
+              type="button"
               className="toast-close"
               onClick={() => removeToast(toast.id)}
               aria-label="Close notification"
@@ -270,346 +268,363 @@ function Events() {
         ))}
       </div>
 
-      <header className="events-header">
-        <div>
-          <p className="eyebrow">EVENTHUB</p>
-          <h1>Discover Events</h1>
-          <p className="events-subtitle">
-            Curated gatherings and premier experiences.
+      {/* Pine Hero Section with Integrated Search */}
+      <section className="discover-hero" aria-label="Discover events">
+        <div className="discover-hero-inner">
+          <span className="hero-eyebrow">EVENTHUB</span>
+          <h1 className="hero-title">Discover Events</h1>
+          <p className="hero-subtitle">
+            Curated gatherings and premier experiences across workshops, talks, and live sessions.
           </p>
-        </div>
 
-        <div className="events-actions">
-          <button
-            className="secondary-button"
-            onClick={() => navigate("/my-events")}
+          <form
+            className="hero-search-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setDebouncedSearch(searchInput.trim());
+            }}
           >
-            My Events
-          </button>
-
-          <button
-            className="secondary-button"
-            onClick={() => navigate("/my-registrations")}
-          >
-            My Registrations
-          </button>
-
-          <button className="secondary-button" onClick={handleLogout}>
-            Logout
-          </button>
-
-          <button
-            className="header-cta-button"
-            onClick={() => navigate("/create-event")}
-          >
-            + Create Event
-          </button>
-        </div>
-      </header>
-
-      {/* Search and Filters Toolbar */}
-      <section className="events-toolbar" aria-label="Search, filter, and sort events">
-        <div className="search-bar-wrapper">
-          <span className="search-icon" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-          </span>
-          <input
-            type="search"
-            className="events-search-input"
-            placeholder="Search events by title or description..."
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            aria-label="Search events"
-          />
-          {searchInput && (
-            <button
-              type="button"
-              className="search-clear-btn"
-              onClick={handleClearSearch}
-              aria-label="Clear search"
-            >
-              ×
-            </button>
-          )}
-        </div>
-
-        <div className="filters-controls-row">
-          <div className="date-filters-group">
-            <div className="date-filter-field">
-              <label htmlFor="date-from">From</label>
+            <div className="hero-search-input-wrap">
+              <span className="search-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              </span>
               <input
-                id="date-from"
-                type="date"
-                className="filter-date-input"
-                value={dateFrom}
-                max={dateTo || undefined}
-                onChange={(e) => setDateFrom(e.target.value)}
+                type="search"
+                className="events-search-input"
+                placeholder="Search events by title or description..."
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                aria-label="Search events"
               />
+              {searchInput && (
+                <button
+                  type="button"
+                  className="search-clear-btn"
+                  onClick={handleClearSearch}
+                  aria-label="Clear search"
+                >
+                  ×
+                </button>
+              )}
             </div>
 
-            <div className="date-filter-field">
-              <label htmlFor="date-to">To</label>
-              <input
-                id="date-to"
-                type="date"
-                className="filter-date-input"
-                value={dateTo}
-                min={dateFrom || undefined}
-                onChange={(e) => setDateTo(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="filter-chips" role="group" aria-label="Event filters">
-            <button
-              type="button"
-              className={`filter-chip ${freeOnly ? "active" : ""}`}
-              aria-pressed={freeOnly}
-              onClick={() => setFreeOnly((prev) => !prev)}
-            >
-              Free Events
+            <button type="submit" className="hero-search-btn">
+              Search
             </button>
-
-            <button
-              type="button"
-              className={`filter-chip ${upcomingOnly ? "active" : ""}`}
-              aria-pressed={upcomingOnly}
-              onClick={() => setUpcomingOnly((prev) => !prev)}
-            >
-              Upcoming Only
-            </button>
-
-            {(hasActiveFilters || ordering !== "date") && (
-              <button
-                type="button"
-                className="filter-chip filter-chip-reset"
-                onClick={handleResetFilters}
-              >
-                Clear Filters
-              </button>
-            )}
-          </div>
-
-          <div className="sort-control">
-            <label htmlFor="event-ordering">Sort by</label>
-            <select
-              id="event-ordering"
-              className="sort-select"
-              value={ordering}
-              onChange={(e) => setOrdering(e.target.value)}
-            >
-              <option value="date">Date: Earliest first</option>
-              <option value="-date">Date: Latest first</option>
-            </select>
-          </div>
+          </form>
         </div>
       </section>
 
-      {displayError && (
-        <p className="registration-notice events-error" role="alert">
-          {displayError}
-        </p>
-      )}
-
-      {/* Skeleton Loading State */}
-      {loading && (
-        <section className="events-grid">
-          {[1, 2, 3, 4].map((n) => (
-            <article className="event-card skeleton-card" key={n}>
-              <div className="skeleton-row header-shimmer"></div>
-              <div className="skeleton-row title-shimmer"></div>
-              <div className="skeleton-row desc-shimmer"></div>
-              <div className="skeleton-row desc-shimmer short"></div>
-              <div className="skeleton-details">
-                <div className="skeleton-row meta-shimmer"></div>
-                <div className="skeleton-row meta-shimmer"></div>
-                <div className="skeleton-row meta-shimmer"></div>
+      <main className="events-page events-page-body">
+        {/* Clean White Filter Bar Below Hero */}
+        <section className="events-toolbar" aria-label="Filter and sort events">
+          <div className="filters-controls-row">
+            <div className="date-filters-group">
+              <div className="date-filter-field">
+                <label htmlFor="date-from">From</label>
+                <input
+                  id="date-from"
+                  type="date"
+                  className="filter-date-input"
+                  value={dateFrom}
+                  max={dateTo || undefined}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                />
               </div>
-              <div className="skeleton-row button-shimmer"></div>
-            </article>
-          ))}
-        </section>
-      )}
 
-      {/* Empty State When No Events Match */}
-      {!loading && !displayError && events.length === 0 && (
-        <section className="events-empty">
-          <div className="empty-icon-wrap" aria-hidden="true">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="8" y1="12" x2="16" y2="12"></line></svg>
-          </div>
-          <h2>
-            {hasActiveFilters ? "No matching events found" : "No events available"}
-          </h2>
-          <p>
-            {hasActiveFilters
-              ? "Try adjusting your search terms, date range, or clearing active filters."
-              : "Check back later for newly announced experiences."}
-          </p>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              className="reset-filters-button"
-              onClick={handleResetFilters}
-            >
-              Reset Filters
-            </button>
-          )}
-        </section>
-      )}
+              <div className="date-filter-field">
+                <label htmlFor="date-to">To</label>
+                <input
+                  id="date-to"
+                  type="date"
+                  className="filter-date-input"
+                  value={dateTo}
+                  min={dateFrom || undefined}
+                  onChange={(e) => setDateTo(e.target.value)}
+                />
+              </div>
+            </div>
 
-      {/* Events Grid */}
-      {!loading && !displayError && events.length > 0 && (
-        <section className="events-grid">
-          {events.map((event, index) => {
-            const past = hasEventPassed(event);
-            const isRegistering = registeringEventId === event.id;
-            const isCelebrated = justRegisteredId === event.id;
-            const capacity = event.capacity || 1;
-            const registeredCount = event.registered_count || 0;
-            const spotsLeft =
-              event.spots_left !== undefined
-                ? event.spots_left
-                : Math.max(0, capacity - registeredCount);
-            const isSoldOut = spotsLeft <= 0;
-            const fillRatio = Math.min(1, registeredCount / capacity);
-            const isAlmostFull = !past && !isSoldOut && spotsLeft / capacity <= 0.2;
-            const countdownText = !past ? getCountdownText(event) : null;
-
-            return (
-              <article
-                className={`event-card ${past ? "is-past" : ""} ${isCelebrated ? "celebrating" : ""}`}
-                key={event.id}
-                style={{ animationDelay: `${index * 60}ms` }}
+            <div className="filter-chips" role="group" aria-label="Event filters">
+              <button
+                type="button"
+                className={`filter-chip ${freeOnly ? "active" : ""}`}
+                aria-pressed={freeOnly}
+                onClick={() => setFreeOnly((prev) => !prev)}
               >
-                {/* Diagonal Ended Ribbon for Past Events */}
-                {past && (
-                  <div className="ended-ribbon-wrapper" aria-hidden="true">
-                    <span className="ended-ribbon">ENDED</span>
-                  </div>
-                )}
+                Free Events
+              </button>
 
-                <div className="event-card-header">
-                  <div className="status-badges-group">
+              <button
+                type="button"
+                className={`filter-chip ${upcomingOnly ? "active" : ""}`}
+                aria-pressed={upcomingOnly}
+                onClick={() => setUpcomingOnly((prev) => !prev)}
+              >
+                Upcoming Only
+              </button>
+
+              {(hasActiveFilters || ordering !== "date") && (
+                <button
+                  type="button"
+                  className="filter-chip filter-chip-reset"
+                  onClick={handleResetFilters}
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
+
+            <div className="sort-control">
+              <label htmlFor="event-ordering">Sort by</label>
+              <select
+                id="event-ordering"
+                className="sort-select"
+                value={ordering}
+                onChange={(e) => setOrdering(e.target.value)}
+              >
+                <option value="date">Date: Earliest first</option>
+                <option value="-date">Date: Latest first</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        {displayError && (
+          <p className="events-error" role="alert">
+            {displayError}
+          </p>
+        )}
+
+        {/* Skeleton Loading State */}
+        {loading && (
+          <section className="events-grid">
+            {[1, 2, 3].map((n) => (
+              <article className="event-card skeleton-card" key={n}>
+                <div className="skeleton-cover"></div>
+                <div className="skeleton-body">
+                  <div className="skeleton-row header-shimmer"></div>
+                  <div className="skeleton-row title-shimmer"></div>
+                  <div className="skeleton-row desc-shimmer"></div>
+                  <div className="skeleton-row desc-shimmer short"></div>
+                  <div className="skeleton-details">
+                    <div className="skeleton-row meta-shimmer"></div>
+                    <div className="skeleton-row meta-shimmer"></div>
+                  </div>
+                  <div className="skeleton-row button-shimmer"></div>
+                </div>
+              </article>
+            ))}
+          </section>
+        )}
+
+        {/* Empty State When No Events Match */}
+        {!loading && !displayError && events.length === 0 && (
+          <section className="events-empty">
+            <div className="empty-icon-wrap" aria-hidden="true">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="8" y1="12" x2="16" y2="12"></line></svg>
+            </div>
+            <h2>
+              {hasActiveFilters ? "No matching events found" : "No events available"}
+            </h2>
+            <p>
+              {hasActiveFilters
+                ? "Try adjusting your search terms, date range, or clearing active filters."
+                : "Check back later for newly announced experiences."}
+            </p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="reset-filters-button"
+                onClick={handleResetFilters}
+              >
+                Reset Filters
+              </button>
+            )}
+          </section>
+        )}
+
+        {/* Events Grid */}
+        {!loading && !displayError && events.length > 0 && (
+          <section className="events-grid">
+            {events.map((event) => {
+              const past = hasEventPassed(event);
+              const isRegistering = registeringEventId === event.id;
+              const isCelebrated = justRegisteredId === event.id;
+              const capacity = event.capacity || 1;
+              const registeredCount = event.registered_count || 0;
+              const spotsLeft =
+                event.spots_left !== undefined
+                  ? event.spots_left
+                  : Math.max(0, capacity - registeredCount);
+              const isSoldOut = spotsLeft <= 0;
+              const fillRatio = Math.min(1, registeredCount / capacity);
+              const isAlmostFull = !past && !isSoldOut && spotsLeft / capacity <= 0.2;
+              const countdownText = !past ? getCountdownText(event) : null;
+              const coverImage = event.image || event.cover_image;
+              const coverInitial = (event.title?.trim().charAt(0) || "E").toUpperCase();
+
+              return (
+                <article
+                  className={`event-card ${past ? "is-past" : ""} ${isCelebrated ? "celebrating" : ""}`}
+                  key={event.id}
+                >
+                  {/* Cover Image / Pine Fallback + Overlaid Date & Status Badges */}
+                  <div className="event-card-cover">
+                    {coverImage ? (
+                      <img
+                        src={coverImage}
+                        alt={event.title}
+                        className="event-card-cover-img"
+                      />
+                    ) : (
+                      <div className="event-card-cover-fallback" aria-hidden="true">
+                        <svg className="event-cover-pattern" width="100%" height="100%">
+                          <defs>
+                            <pattern
+                              id={`cover-dots-${event.id}`}
+                              width="20"
+                              height="20"
+                              patternUnits="userSpaceOnUse"
+                            >
+                              <circle cx="2" cy="2" r="1.4" fill="currentColor" />
+                            </pattern>
+                          </defs>
+                          <rect width="100%" height="100%" fill={`url(#cover-dots-${event.id})`} />
+                        </svg>
+                        <span className="event-cover-initial">{coverInitial}</span>
+                      </div>
+                    )}
+
+                    <span className="event-card-date-badge">
+                      {formatDate(event.date)}
+                    </span>
+
                     <span
-                      className={`event-status ${
+                      className={`event-status event-card-status-corner ${
                         past ? "past" : isSoldOut ? "sold-out" : "upcoming"
                       }`}
                     >
-                      {past ? "Past event" : isSoldOut ? "Sold Out" : "Upcoming"}
+                      {past ? "Ended" : isSoldOut ? "Sold Out" : "Upcoming"}
                     </span>
-                    {isAlmostFull && (
-                      <span className="badge-almost-full">
-                        Almost Full
-                      </span>
+                  </div>
+
+                  {/* Card Body */}
+                  <div className="event-card-body">
+                    {(isAlmostFull || countdownText) && (
+                      <div className="status-badges-group">
+                        {isAlmostFull && (
+                          <span className="badge-almost-full">
+                            Almost Full
+                          </span>
+                        )}
+                        {countdownText && (
+                          <div className="countdown-pill" aria-label={countdownText}>
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                            <span>{countdownText}</span>
+                          </div>
+                        )}
+                      </div>
                     )}
+
+                    <h2>{event.title}</h2>
+
+                    <p className="event-description">
+                      {event.description}
+                    </p>
+
+                    <div className="event-details">
+                      <p>
+                        <span className="detail-icon" aria-hidden="true">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                        </span>
+                        <span>{formatTime(event.time)}</span>
+                      </p>
+
+                      <p>
+                        <span className="detail-icon" aria-hidden="true">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+                        </span>
+                        <span>{event.venue}</span>
+                      </p>
+
+                      <p>
+                        <span className="detail-icon" aria-hidden="true">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                        </span>
+                        <span>
+                          {registeredCount} / {capacity} registered ·{" "}
+                          {isSoldOut ? "Sold Out" : `${spotsLeft} spots left`}
+                        </span>
+                      </p>
+
+                      {/* Capacity Progress Bar */}
+                      <div className="capacity-bar-container" title={`${Math.round(fillRatio * 100)}% capacity filled`}>
+                        <div
+                          className={`capacity-bar-fill ${isAlmostFull ? "is-critical" : isSoldOut ? "is-full" : ""}`}
+                          style={{ width: `${Math.round(fillRatio * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Clean Footer Row: Price Left, Actions Right */}
+                    <div className="event-card-footer">
+                      <div className="event-price-block">
+                        <span className="event-price-label">Ticket</span>
+                        <span className="event-price">
+                          {formatPrice(event.price)}
+                        </span>
+                      </div>
+
+                      <div className="event-card-actions">
+                        {event.is_owner && (
+                          <button
+                            type="button"
+                            className="edit-event-btn"
+                            onClick={() => navigate(`/edit-event/${event.id}`, { state: { event } })}
+                          >
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                            </svg>
+                            Edit
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          className={`register-button ${isCelebrated ? "is-success-btn" : ""}`}
+                          onClick={() => handleRegister(event)}
+                          disabled={past || isSoldOut || isRegistering}
+                        >
+                          {isRegistering ? (
+                            <span className="btn-loading-content">
+                              <span className="btn-spinner" aria-hidden="true"></span>
+                              Registering...
+                            </span>
+                          ) : isCelebrated ? (
+                            <span className="btn-success-content">
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                              Registered!
+                            </span>
+                          ) : past ? (
+                            "Ended"
+                          ) : isSoldOut ? (
+                            "Sold Out"
+                          ) : (
+                            "Register"
+                          )}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-
-                  <span className="event-price">
-                    {formatPrice(event.price)}
-                  </span>
-                </div>
-
-                <h2>{event.title}</h2>
-
-                {countdownText && (
-                  <div className="countdown-pill" aria-label={countdownText}>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                    <span>{countdownText}</span>
-                  </div>
-                )}
-
-                <p className="event-description">
-                  {event.description}
-                </p>
-
-                <div className="event-details">
-                  <p>
-                    <span className="detail-icon" aria-hidden="true">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                    </span>
-                    <span>
-                      {formatDate(event.date)} · {formatTime(event.time)}
-                    </span>
-                  </p>
-
-                  <p>
-                    <span className="detail-icon" aria-hidden="true">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-                    </span>
-                    <span>{event.venue}</span>
-                  </p>
-
-                  <p>
-                    <span className="detail-icon" aria-hidden="true">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-                    </span>
-                    <span>
-                      {registeredCount} registered / {capacity} total
-                    </span>
-                  </p>
-
-                  <p>
-                    <span className="detail-icon" aria-hidden="true">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>
-                    </span>
-                    <span>
-                      {isSoldOut ? "0 spots left (Sold Out)" : `${spotsLeft} spots left`}
-                    </span>
-                  </p>
-
-                  {/* Capacity Progress Bar */}
-                  <div className="capacity-bar-container" title={`${Math.round(fillRatio * 100)}% capacity filled`}>
-                    <div
-                      className={`capacity-bar-fill ${isAlmostFull ? "is-critical" : isSoldOut ? "is-full" : ""}`}
-                      style={{ width: `${Math.round(fillRatio * 100)}%` }}
-                    />
-                  </div>
-                </div>
-
-                <div className="event-card-actions">
-                  {event.is_owner && (
-                    <button
-                      className="edit-event-btn"
-                      onClick={() => navigate(`/edit-event/${event.id}`, { state: { event } })}
-                    >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                      </svg>
-                      Edit
-                    </button>
-                  )}
-
-                  <button
-                    className={`register-button ${isCelebrated ? "is-success-btn" : ""}`}
-                    onClick={() => handleRegister(event)}
-                    disabled={past || isSoldOut || isRegistering}
-                  >
-                    {isRegistering ? (
-                      <span className="btn-loading-content">
-                        <span className="btn-spinner" aria-hidden="true"></span>
-                        Registering...
-                      </span>
-                    ) : isCelebrated ? (
-                      <span className="btn-success-content">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                        Registered!
-                      </span>
-                    ) : past ? (
-                      "Event has ended"
-                    ) : isSoldOut ? (
-                      "Sold Out"
-                    ) : (
-                      "Register"
-                    )}
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </section>
-      )}
-    </main>
+                </article>
+              );
+            })}
+          </section>
+        )}
+      </main>
+    </div>
   );
 }
 
