@@ -2,6 +2,7 @@ import { apiFetch } from "../api";
 import { throwIfNotOk, getErrorMessage } from "../errors";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import Navbar from "../components/Navbar";
 
 const MY_REGISTRATIONS_URL =
   "http://127.0.0.1:8000/events/my-registrations/";
@@ -13,7 +14,7 @@ function formatDate(dateString) {
 
   return new Date(`${dateString}T00:00:00`).toLocaleDateString("en-IN", {
     day: "numeric",
-    month: "long",
+    month: "short",
     year: "numeric",
   });
 }
@@ -100,110 +101,175 @@ function MyRegistrations() {
   }
 
   return (
-    <main className="registrations-page">
-      <header className="registrations-header">
-        <div>
-          <p className="eyebrow">EVENTHUB</p>
-          <h1>My Registrations</h1>
-          <p className="subtitle">
-            Keep track of the events you're attending.
-          </p>
-        </div>
+    <div className="page-transition">
+      <Navbar />
 
-        <div className="events-actions">
-          <button
-            className="secondary-button"
-            onClick={() => navigate("/my-events")}
+      <main className="registrations-page">
+        <header className="registrations-header">
+          <div>
+            <p className="eyebrow">EVENTHUB</p>
+            <h1>My Registrations</h1>
+            <p className="subtitle">
+              Keep track of the events you&apos;re attending.
+            </p>
+          </div>
+
+          <div className="events-actions">
+            <button
+              type="button"
+              className="back-button"
+              onClick={() => navigate("/events")}
+            >
+              ← Back to Events
+            </button>
+          </div>
+        </header>
+
+        {feedbackMessage && (
+          <div
+            className={`registrations-notice ${feedbackType}`}
+            role={feedbackType === "error" ? "alert" : "status"}
           >
-            My Events
-          </button>
+            {feedbackMessage}
+          </div>
+        )}
 
-          <button
-            className="back-button"
-            onClick={() => navigate("/events")}
-          >
-            ← Back to Events
-          </button>
-        </div>
-      </header>
-
-      {feedbackMessage && (
-        <div className={`registrations-notice ${feedbackType}`}>
-          {feedbackMessage}
-        </div>
-      )}
-
-      {loading && <p>Loading your registrations...</p>}
-
-      {error && <p className="error-message">{error}</p>}
-
-      {!loading && !error && registrations.length === 0 && (
-        <section className="empty-state">
-          <h2>No registrations yet</h2>
-          <p>Explore events and register for something interesting.</p>
-          <button onClick={() => navigate("/events")}>
-            Explore Events
-          </button>
-        </section>
-      )}
-
-      <section className="registrations-list">
-        {registrations.map((registration) => {
-          const isStarted = hasEventStarted(
-            registration.event_date,
-            registration.event_time
-          );
-
-          return (
-            <article className="registration-card" key={registration.id}>
-              <div className="card-top">
-                <div>
-                  <p className="eyebrow">YOUR EVENT</p>
-                  <h2>{registration.event_title}</h2>
+        {loading && (
+          <section className="registrations-list">
+            {[1, 2, 3].map((n) => (
+              <article className="event-card skeleton-card" key={n}>
+                <div className="skeleton-cover"></div>
+                <div className="skeleton-body">
+                  <div className="skeleton-row header-shimmer"></div>
+                  <div className="skeleton-row title-shimmer"></div>
+                  <div className="skeleton-details">
+                    <div className="skeleton-row meta-shimmer"></div>
+                    <div className="skeleton-row meta-shimmer"></div>
+                  </div>
+                  <div className="skeleton-row button-shimmer"></div>
                 </div>
+              </article>
+            ))}
+          </section>
+        )}
 
-                <span className={`status-label ${isStarted ? "past" : ""}`}>
-                  {isStarted ? "Completed" : "Registered"}
-                </span>
-              </div>
+        {error && (
+          <p className="error-message" role="alert">
+            {error}
+          </p>
+        )}
 
-              <div className="event-details">
-                <p>
-                  <span className="detail-icon" aria-hidden="true">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                  </span>
-                  <span>{formatDate(registration.event_date)}</span>
-                </p>
+        {!loading && !error && registrations.length === 0 && (
+          <section className="empty-state">
+            <div className="empty-icon-wrap" aria-hidden="true">
+              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+            </div>
+            <h2>No registrations yet</h2>
+            <p>Explore events and register for something interesting.</p>
+            <button type="button" onClick={() => navigate("/events")}>
+              Explore Events
+            </button>
+          </section>
+        )}
 
-                <p>
-                  <span className="detail-icon" aria-hidden="true">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-                  </span>
-                  <span>{registration.event_venue}</span>
-                </p>
-              </div>
+        {!loading && !error && registrations.length > 0 && (
+          <section className="registrations-list">
+            {registrations.map((registration) => {
+              const isStarted = hasEventStarted(
+                registration.event_date,
+                registration.event_time
+              );
+              const coverInitial = (
+                registration.event_title?.trim().charAt(0) || "E"
+              ).toUpperCase();
 
-              <div className="registration-actions">
-                <span className="registration-footer-text">
-                  Registered on {formatDateTime(registration.registered_at)}
-                </span>
-                {!isStarted && (
-                  <button
-                    className="cancel-button"
-                    onClick={() => handleCancelRegistration(registration)}
-                    disabled={cancellingId === registration.id}
-                  >
-                    {cancellingId === registration.id
-                      ? "Cancelling..."
-                      : "Cancel Registration"}
-                  </button>
-                )}
-              </div>
-            </article>
-          );
-        })}
-      </section>
-    </main>
+              return (
+                <article
+                  className={`event-card ${isStarted ? "is-past" : ""}`}
+                  key={registration.id}
+                >
+                  <div className="event-card-cover">
+                    <div className="event-card-cover-fallback" aria-hidden="true">
+                      <svg className="event-cover-pattern" width="100%" height="100%">
+                        <defs>
+                          <pattern
+                            id={`reg-cover-dots-${registration.id}`}
+                            width="20"
+                            height="20"
+                            patternUnits="userSpaceOnUse"
+                          >
+                            <circle cx="2" cy="2" r="1.4" fill="currentColor" />
+                          </pattern>
+                        </defs>
+                        <rect
+                          width="100%"
+                          height="100%"
+                          fill={`url(#reg-cover-dots-${registration.id})`}
+                        />
+                      </svg>
+                      <span className="event-cover-initial">{coverInitial}</span>
+                    </div>
+
+                    <span className="event-card-date-badge">
+                      {formatDate(registration.event_date)}
+                    </span>
+
+                    <span
+                      className={`status-label event-card-status-corner ${
+                        isStarted ? "past" : ""
+                      }`}
+                    >
+                      {isStarted ? "Completed" : "Registered"}
+                    </span>
+                  </div>
+
+                  <div className="event-card-body">
+                    <h2>{registration.event_title}</h2>
+
+                    <div className="event-details">
+                      <p>
+                        <span className="detail-icon" aria-hidden="true">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+                        </span>
+                        <span>{registration.event_venue}</span>
+                      </p>
+
+                      <p>
+                        <span className="detail-icon" aria-hidden="true">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                        </span>
+                        <span>
+                          Registered on {formatDateTime(registration.registered_at)}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="event-card-footer">
+                      <span className="registration-footer-text">
+                        {isStarted ? "Event completed" : "Seat confirmed"}
+                      </span>
+
+                      {!isStarted && (
+                        <button
+                          type="button"
+                          className="cancel-button"
+                          onClick={() => handleCancelRegistration(registration)}
+                          disabled={cancellingId === registration.id}
+                        >
+                          {cancellingId === registration.id
+                            ? "Cancelling..."
+                            : "Cancel Registration"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        )}
+      </main>
+    </div>
   );
 }
 
