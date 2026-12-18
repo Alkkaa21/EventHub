@@ -1,6 +1,6 @@
 
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { apiFetch } from "../api";
 import { throwIfNotOk, getErrorMessage, ApiError } from "../errors";
@@ -85,22 +85,44 @@ function formatPrice(price) {
 
 function Events() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const resultsTopRef = useRef(null);
 
   const [events, setEvents] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [totalCount, setTotalCount] = useState(0);
+  const [nextPageUrl, setNextPageUrl] = useState(null);
+  const [prevPageUrl, setPrevPageUrl] = useState(null);
+  const [loadedKey, setLoadedKey] = useState("");
+  const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState("");
+  const [errorStatus, setErrorStatus] = useState(null);
   const [toasts, setToasts] = useState([]);
   const [registeringEventId, setRegisteringEventId] = useState(null);
   const [justRegisteredId, setJustRegisteredId] = useState(null);
 
-  // Filter, search, and sorting state (independent controls)
-  const [searchInput, setSearchInput] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
-  const [freeOnly, setFreeOnly] = useState(false);
-  const [upcomingOnly, setUpcomingOnly] = useState(false);
-  const [ordering, setOrdering] = useState("date");
+  // URL query parameters are the source of truth for filters, sorting, and page
+  const rawPageParam = searchParams.get("page");
+  const parsedPage = Number(rawPageParam);
+  const isValidPositivePage =
+    rawPageParam === null ||
+    (Number.isInteger(parsedPage) && parsedPage >= 1);
+  const currentPage =
+    rawPageParam === null ? 1 : isValidPositivePage ? parsedPage : 1;
+
+  const urlSearch = searchParams.get("search") || "";
+  const dateFrom = searchParams.get("date_from") || "";
+  const dateTo = searchParams.get("date_to") || "";
+  const freeOnly = searchParams.get("free") === "true";
+  const upcomingOnly = searchParams.get("upcoming") === "true";
+  const ordering = searchParams.get("ordering") === "-date" ? "-date" : "date";
+
+  // Controlled search input synced when URL search changes externally (e.g. Back/Reset)
+  const [searchInput, setSearchInput] = useState(urlSearch);
+  const [prevUrlSearch, setPrevUrlSearch] = useState(urlSearch);
+  if (urlSearch !== prevUrlSearch) {
+    setPrevUrlSearch(urlSearch);
+    setSearchInput(urlSearch);
+  }
 
   const hasInvalidDateRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
   const validationError = hasInvalidDateRange
@@ -109,7 +131,7 @@ function Events() {
   const displayError = validationError || error;
   const hasActiveFilters = Boolean(
     searchInput.trim() ||
-      debouncedSearch ||
+      urlSearch ||
       dateFrom ||
       dateTo ||
       freeOnly ||
@@ -128,46 +150,101 @@ function Events() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }
 
+  function updateQueryParams(updates, { resetPage = false, replace = false } = {}) {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        Object.entries(updates).forEach(([key, value]) => {
+          if (
+            value === "" ||
+            value === false ||
+            value === null ||
+            value === undefined
+          ) {
+            next.delete(key);
+          } else {
+            next.set(key, String(value));
+          }
+        });
+        if (resetPage || !next.get("page")) {
+          next.set("page", "1");
+        }
+        return next;
+      },
+      { replace }
+    );
+  }
+
   function handleClearSearch() {
     setSearchInput("");
-    setDebouncedSearch("");
+    updateQueryParams({ search: "" }, { resetPage: true });
   }
 
   function handleResetFilters() {
     setSearchInput("");
-    setDebouncedSearch("");
-    setDateFrom("");
-    setDateTo("");
-    setFreeOnly(false);
-    setUpcomingOnly(false);
-    setOrdering("date");
+    setSearchParams({ page: "1" });
   }
 
-  // 300 ms debounce for search input
+  function handlePageChange(targetPage) {
+    if (loading || targetPage < 1) return;
+    updateQueryParams({ page: String(targetPage) });
+    resultsTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // Keep the current page in the URL even on initial /events load
+  useEffect(() => {
+    if (rawPageParam === null) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set("page", "1");
+          return next;
+        },
+        { replace: true }
+      );
+    }
+  }, [rawPageParam, setSearchParams]);
+
+  // 300 ms debounce for search input (resets page to 1 when search text changes)
   useEffect(() => {
     const trimmed = searchInput.trim();
-    if (trimmed === debouncedSearch) return;
+    if (trimmed === urlSearch) return;
 
     const timer = setTimeout(() => {
-      setDebouncedSearch(trimmed);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (trimmed) {
+            next.set("search", trimmed);
+          } else {
+            next.delete("search");
+          }
+          next.set("page", "1");
+          return next;
+        },
+        { replace: true }
+      );
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [searchInput, debouncedSearch]);
+  }, [searchInput, urlSearch, setSearchParams]);
 
   // Build API URL with URLSearchParams whenever active query parameters change
   const requestUrl = (() => {
     const params = new URLSearchParams();
-    if (debouncedSearch) params.set("search", debouncedSearch);
+    if (urlSearch) params.set("search", urlSearch);
     if (dateFrom) params.set("date_from", dateFrom);
     if (dateTo) params.set("date_to", dateTo);
     if (freeOnly) params.set("free", "true");
     if (upcomingOnly) params.set("upcoming", "true");
     if (ordering) params.set("ordering", ordering);
+    params.set("page", rawPageParam !== null ? rawPageParam : "1");
 
-    const queryString = params.toString();
-    return queryString ? `${EVENTS_URL}?${queryString}` : EVENTS_URL;
+    return `${EVENTS_URL}?${params.toString()}`;
   })();
+
+  const fetchKey = `${requestUrl}#${retryKey}`;
+  const loading = !hasInvalidDateRange && loadedKey !== fetchKey;
 
   useEffect(() => {
     if (hasInvalidDateRange) return;
@@ -182,14 +259,22 @@ function Events() {
         await throwIfNotOk(response);
 
         const data = await response.json();
+        const results = Array.isArray(data) ? data : data.results || [];
         setError("");
-        setEvents(data);
+        setErrorStatus(null);
+        setEvents(results);
+        setTotalCount(
+          typeof data.count === "number" ? data.count : results.length
+        );
+        setNextPageUrl(data.next ?? null);
+        setPrevPageUrl(data.previous ?? null);
       } catch (err) {
         if (err.name === "AbortError") return;
         setError(getErrorMessage(err));
+        setErrorStatus(err instanceof ApiError ? err.status : null);
       } finally {
         if (!controller.signal.aborted) {
-          setLoading(false);
+          setLoadedKey(fetchKey);
         }
       }
     }
@@ -197,7 +282,19 @@ function Events() {
     fetchEvents();
 
     return () => controller.abort();
-  }, [requestUrl, hasInvalidDateRange]);
+  }, [requestUrl, fetchKey, hasInvalidDateRange]);
+
+  const inferredPageSize = nextPageUrl
+    ? events.length || 1
+    : currentPage > 1 && totalCount > events.length
+    ? Math.ceil((totalCount - events.length) / (currentPage - 1))
+    : Math.max(events.length, 1);
+  const totalPages =
+    totalCount > 0 ? Math.max(1, Math.ceil(totalCount / inferredPageSize)) : 1;
+  const startItem =
+    events.length > 0 ? (currentPage - 1) * inferredPageSize + 1 : 0;
+  const endItem =
+    events.length > 0 ? startItem + events.length - 1 : 0;
 
   async function handleRegister(event) {
     setRegisteringEventId(event.id);
@@ -281,7 +378,10 @@ function Events() {
             className="hero-search-form"
             onSubmit={(e) => {
               e.preventDefault();
-              setDebouncedSearch(searchInput.trim());
+              updateQueryParams(
+                { search: searchInput.trim() },
+                { resetPage: true }
+              );
             }}
           >
             <div className="hero-search-input-wrap">
@@ -315,7 +415,7 @@ function Events() {
         </div>
       </section>
 
-      <main className="events-page events-page-body">
+      <main className="events-page events-page-body" ref={resultsTopRef}>
         {/* Clean White Filter Bar Below Hero */}
         <section className="events-toolbar" aria-label="Filter and sort events">
           <div className="filters-controls-row">
@@ -328,7 +428,12 @@ function Events() {
                   className="filter-date-input"
                   value={dateFrom}
                   max={dateTo || undefined}
-                  onChange={(e) => setDateFrom(e.target.value)}
+                  onChange={(e) =>
+                    updateQueryParams(
+                      { date_from: e.target.value },
+                      { resetPage: true }
+                    )
+                  }
                 />
               </div>
 
@@ -340,7 +445,12 @@ function Events() {
                   className="filter-date-input"
                   value={dateTo}
                   min={dateFrom || undefined}
-                  onChange={(e) => setDateTo(e.target.value)}
+                  onChange={(e) =>
+                    updateQueryParams(
+                      { date_to: e.target.value },
+                      { resetPage: true }
+                    )
+                  }
                 />
               </div>
             </div>
@@ -350,7 +460,12 @@ function Events() {
                 type="button"
                 className={`filter-chip ${freeOnly ? "active" : ""}`}
                 aria-pressed={freeOnly}
-                onClick={() => setFreeOnly((prev) => !prev)}
+                onClick={() =>
+                  updateQueryParams(
+                    { free: freeOnly ? "" : "true" },
+                    { resetPage: true }
+                  )
+                }
               >
                 Free Events
               </button>
@@ -359,7 +474,12 @@ function Events() {
                 type="button"
                 className={`filter-chip ${upcomingOnly ? "active" : ""}`}
                 aria-pressed={upcomingOnly}
-                onClick={() => setUpcomingOnly((prev) => !prev)}
+                onClick={() =>
+                  updateQueryParams(
+                    { upcoming: upcomingOnly ? "" : "true" },
+                    { resetPage: true }
+                  )
+                }
               >
                 Upcoming Only
               </button>
@@ -381,7 +501,15 @@ function Events() {
                 id="event-ordering"
                 className="sort-select"
                 value={ordering}
-                onChange={(e) => setOrdering(e.target.value)}
+                onChange={(e) =>
+                  updateQueryParams(
+                    {
+                      ordering:
+                        e.target.value === "date" ? "" : e.target.value,
+                    },
+                    { resetPage: true }
+                  )
+                }
               >
                 <option value="date">Date: Earliest first</option>
                 <option value="-date">Date: Latest first</option>
@@ -391,9 +519,34 @@ function Events() {
         </section>
 
         {displayError && (
-          <p className="events-error" role="alert">
-            {displayError}
-          </p>
+          <div className="events-error error-banner" role="alert">
+            <span>
+              {errorStatus === 404 && rawPageParam && rawPageParam !== "1"
+                ? "That page does not exist or has no events."
+                : displayError}
+            </span>
+            {!validationError && (
+              <div className="error-banner-actions">
+                {errorStatus === 404 && rawPageParam && rawPageParam !== "1" ? (
+                  <button
+                    type="button"
+                    className="secondary-button error-action-btn"
+                    onClick={() => updateQueryParams({ page: "1" })}
+                  >
+                    Go to Page 1
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="secondary-button error-action-btn"
+                    onClick={() => setRetryKey((k) => k + 1)}
+                  >
+                    Try Again
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         )}
 
         {/* Skeleton Loading State */}
@@ -622,6 +775,39 @@ function Events() {
               );
             })}
           </section>
+        )}
+
+        {/* Pagination Controls */}
+        {!loading && !displayError && events.length > 0 && (
+          <nav className="pagination-bar" aria-label="Events pagination">
+            <button
+              type="button"
+              className="secondary-button pagination-btn"
+              onClick={() => handlePageChange(currentPage - 1)}
+              disabled={loading || !prevPageUrl}
+            >
+              ← Previous
+            </button>
+
+            <div className="pagination-info">
+              <span className="pagination-page-label">
+                Page {currentPage} of {totalPages}
+              </span>
+              <span className="pagination-count-label">
+                Showing {startItem}–{endItem} of {totalCount}{" "}
+                {totalCount === 1 ? "event" : "events"}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className="secondary-button pagination-btn"
+              onClick={() => handlePageChange(currentPage + 1)}
+              disabled={loading || !nextPageUrl}
+            >
+              Next →
+            </button>
+          </nav>
         )}
       </main>
     </div>

@@ -1,5 +1,5 @@
 import { apiFetch } from "../api";
-import { throwIfNotOk, getErrorMessage } from "../errors";
+import { throwIfNotOk, getErrorMessage, ApiError } from "../errors";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
@@ -43,43 +43,66 @@ function MyRegistrations() {
   const navigate = useNavigate();
 
   const [registrations, setRegistrations] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loadedKey, setLoadedKey] = useState(-1);
+  const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState("");
   const [feedbackMessage, setFeedbackMessage] = useState("");
   const [feedbackType, setFeedbackType] = useState("");
+  const [registrationToCancel, setRegistrationToCancel] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
 
+  const loading = loadedKey !== retryKey;
+
   useEffect(() => {
+    const controller = new AbortController();
+
     async function fetchRegistrations() {
       try {
-        const response = await apiFetch(MY_REGISTRATIONS_URL);
+        const response = await apiFetch(MY_REGISTRATIONS_URL, {
+          signal: controller.signal,
+        });
         await throwIfNotOk(response);
 
         const data = await response.json();
-        setRegistrations(data);
+        setError("");
+        setRegistrations(Array.isArray(data) ? data : data.results || []);
       } catch (err) {
+        if (err.name === "AbortError") return;
         setError(getErrorMessage(err));
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoadedKey(retryKey);
+        }
       }
     }
 
     fetchRegistrations();
-  }, []);
 
-  async function handleCancelRegistration(registration) {
-    const confirmed = window.confirm(
-      `Are you sure you want to cancel your registration for "${registration.event_title}"?`
-    );
-    if (!confirmed) return;
+    return () => controller.abort();
+  }, [retryKey]);
 
+  function openCancelDialog(registration) {
     setFeedbackMessage("");
     setFeedbackType("");
-    setCancellingId(registration.id);
+    setRegistrationToCancel(registration);
+  }
+
+  function closeCancelDialog() {
+    if (cancellingId !== null) return;
+    setRegistrationToCancel(null);
+  }
+
+  async function confirmCancelRegistration() {
+    if (!registrationToCancel) return;
+
+    const targetRegistration = registrationToCancel;
+    setFeedbackMessage("");
+    setFeedbackType("");
+    setCancellingId(targetRegistration.id);
 
     try {
       const response = await apiFetch(
-        `${CANCEL_REGISTRATION_BASE_URL}${registration.id}/`,
+        `${CANCEL_REGISTRATION_BASE_URL}${targetRegistration.id}/`,
         {
           method: "DELETE",
         }
@@ -87,12 +110,23 @@ function MyRegistrations() {
       await throwIfNotOk(response);
 
       // Remove the cancelled registration from the displayed state after success
-      setRegistrations((prev) => prev.filter((r) => r.id !== registration.id));
+      setRegistrations((prev) =>
+        prev.filter((r) => r.id !== targetRegistration.id)
+      );
+      setRegistrationToCancel(null);
       setFeedbackMessage(
-        `Your registration for "${registration.event_title}" has been cancelled.`
+        `Your registration for "${targetRegistration.event_title}" has been cancelled.`
       );
       setFeedbackType("success");
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        localStorage.removeItem("access");
+        localStorage.removeItem("refresh");
+        navigate("/");
+        return;
+      }
+
+      setRegistrationToCancel(null);
       setFeedbackMessage(getErrorMessage(err));
       setFeedbackType("error");
     } finally {
@@ -127,10 +161,18 @@ function MyRegistrations() {
 
         {feedbackMessage && (
           <div
-            className={`registrations-notice ${feedbackType}`}
+            className={`registrations-notice my-events-notice ${feedbackType}`}
             role={feedbackType === "error" ? "alert" : "status"}
           >
-            {feedbackMessage}
+            <span>{feedbackMessage}</span>
+            <button
+              type="button"
+              className="notice-dismiss-btn"
+              onClick={() => setFeedbackMessage("")}
+              aria-label="Dismiss message"
+            >
+              ×
+            </button>
           </div>
         )}
 
@@ -153,10 +195,19 @@ function MyRegistrations() {
           </section>
         )}
 
-        {error && (
-          <p className="error-message" role="alert">
-            {error}
-          </p>
+        {!loading && error && (
+          <div className="error-message error-banner" role="alert">
+            <span>{error}</span>
+            <div className="error-banner-actions">
+              <button
+                type="button"
+                className="secondary-button error-action-btn"
+                onClick={() => setRetryKey((k) => k + 1)}
+              >
+                Try Again
+              </button>
+            </div>
+          </div>
         )}
 
         {!loading && !error && registrations.length === 0 && (
@@ -253,7 +304,7 @@ function MyRegistrations() {
                         <button
                           type="button"
                           className="cancel-button"
-                          onClick={() => handleCancelRegistration(registration)}
+                          onClick={() => openCancelDialog(registration)}
                           disabled={cancellingId === registration.id}
                         >
                           {cancellingId === registration.id
@@ -267,6 +318,51 @@ function MyRegistrations() {
               );
             })}
           </section>
+        )}
+
+        {registrationToCancel && (
+          <div
+            className="confirm-modal-backdrop"
+            role="presentation"
+            onClick={closeCancelDialog}
+          >
+            <div
+              className="confirm-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="cancel-reg-dialog-title"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <p className="eyebrow">CONFIRM CANCELLATION</p>
+              <h2 id="cancel-reg-dialog-title">Cancel Registration?</h2>
+              <p className="confirm-modal-text">
+                Are you sure you want to cancel your registration for{" "}
+                <strong>&ldquo;{registrationToCancel.event_title}&rdquo;</strong>?
+              </p>
+
+              <div className="confirm-modal-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={closeCancelDialog}
+                  disabled={cancellingId !== null}
+                >
+                  Keep Seat
+                </button>
+
+                <button
+                  type="button"
+                  className="confirm-delete-btn"
+                  onClick={confirmCancelRegistration}
+                  disabled={cancellingId !== null}
+                >
+                  {cancellingId !== null
+                    ? "Cancelling..."
+                    : "Yes, Cancel Registration"}
+                </button>
+              </div>
+            </div>
+          </div>
         )}
       </main>
     </div>

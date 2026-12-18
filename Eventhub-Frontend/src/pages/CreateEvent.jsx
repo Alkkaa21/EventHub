@@ -1,77 +1,89 @@
 import { apiFetch } from "../api";
-import { throwIfNotOk, getErrorMessage } from "../errors";
+import {
+  throwIfNotOk,
+  getErrorMessage,
+  ApiError,
+  setSessionExpiredNotice,
+} from "../errors";
 import { useState, useEffect } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import Navbar from "../components/Navbar";
 
 const CREATE_API_URL = "http://127.0.0.1:8000/events/create/";
 
+function eventToFormData(ev) {
+  if (!ev) {
+    return {
+      title: "",
+      description: "",
+      date: "",
+      time: "",
+      venue: "",
+      capacity: "",
+      price: "0",
+    };
+  }
+  return {
+    title: ev.title || "",
+    description: ev.description || "",
+    date: ev.date || "",
+    time: ev.time ? ev.time.substring(0, 5) : "",
+    venue: ev.venue || "",
+    capacity: ev.capacity !== undefined ? String(ev.capacity) : "",
+    price: ev.price !== undefined ? String(ev.price) : "0",
+  };
+}
+
 function CreateEvent() {
   const navigate = useNavigate();
   const { id } = useParams();
   const location = useLocation();
   const isEditing = Boolean(id);
+  const prefilledEvent = isEditing ? location.state?.event || null : null;
 
-  const [formData, setFormData] = useState({
-    title: "",
-    description: "",
-    date: "",
-    time: "",
-    venue: "",
-    capacity: "",
-    price: "0",
-  });
+  const [formData, setFormData] = useState(() =>
+    eventToFormData(prefilledEvent)
+  );
 
   const [error, setError] = useState("");
+  const [fetchError, setFetchError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [isFetching, setIsFetching] = useState(isEditing);
+  const [loadedKey, setLoadedKey] = useState(
+    !isEditing || prefilledEvent ? 0 : -1
+  );
+  const [retryKey, setRetryKey] = useState(0);
   const [success, setSuccess] = useState("");
 
+  const isFetching = isEditing && !prefilledEvent && loadedKey !== retryKey;
+
   useEffect(() => {
-    if (!isEditing) return;
+    if (!isEditing || prefilledEvent) return;
 
-    // If event object was passed in location.state, prefill immediately
-    if (location.state && location.state.event) {
-      const ev = location.state.event;
-      setFormData({
-        title: ev.title || "",
-        description: ev.description || "",
-        date: ev.date || "",
-        time: ev.time ? ev.time.substring(0, 5) : "",
-        venue: ev.venue || "",
-        capacity: ev.capacity !== undefined ? String(ev.capacity) : "",
-        price: ev.price !== undefined ? String(ev.price) : "0",
-      });
-      setIsFetching(false);
-      return;
-    }
+    const controller = new AbortController();
 
-    // Otherwise, fetch event details from backend
     async function fetchEvent() {
-      setIsFetching(true);
-      setError("");
       try {
-        const response = await apiFetch(`http://127.0.0.1:8000/events/${id}/`);
+        const response = await apiFetch(`http://127.0.0.1:8000/events/${id}/`, {
+          signal: controller.signal,
+        });
         await throwIfNotOk(response);
         const data = await response.json();
-        setFormData({
-          title: data.title || "",
-          description: data.description || "",
-          date: data.date || "",
-          time: data.time ? data.time.substring(0, 5) : "",
-          venue: data.venue || "",
-          capacity: data.capacity !== undefined ? String(data.capacity) : "",
-          price: data.price !== undefined ? String(data.price) : "0",
-        });
+        setFetchError("");
+        setFormData(eventToFormData(data));
       } catch (err) {
-        setError(getErrorMessage(err));
+        if (err.name === "AbortError") return;
+        setFetchError(getErrorMessage(err));
       } finally {
-        setIsFetching(false);
+        if (!controller.signal.aborted) {
+          setLoadedKey(retryKey);
+        }
       }
     }
 
     fetchEvent();
-  }, [id, isEditing, location.state]);
+
+    return () => controller.abort();
+  }, [id, isEditing, prefilledEvent, retryKey]);
 
   function handleChange(event) {
     const { name, value } = event.target;
@@ -127,6 +139,13 @@ function CreateEvent() {
       setSuccess(isEditing ? "Event updated successfully!" : "Event created successfully!");
       setTimeout(() => navigate("/events"), 1000);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setSessionExpiredNotice();
+        localStorage.removeItem("access");
+        localStorage.removeItem("refresh");
+        navigate("/");
+        return;
+      }
       setError(getErrorMessage(err));
     } finally {
       setIsLoading(false);
@@ -154,7 +173,23 @@ function CreateEvent() {
           </p>
 
           {isFetching ? (
-            <p className="status-text">Loading event details...</p>
+            <div className="loading-inline" role="status" aria-live="polite">
+              <span className="spinner" aria-hidden="true"></span>
+              <span>Loading event details...</span>
+            </div>
+          ) : fetchError ? (
+            <div className="create-event-error error-banner" role="alert">
+              <span>{fetchError}</span>
+              <div className="error-banner-actions">
+                <button
+                  type="button"
+                  className="secondary-button error-action-btn"
+                  onClick={() => setRetryKey((k) => k + 1)}
+                >
+                  Try Again
+                </button>
+              </div>
+            </div>
           ) : (
             <form onSubmit={handleSubmit}>
               <div>
@@ -266,13 +301,16 @@ function CreateEvent() {
                 className="register-button"
                 disabled={isLoading}
               >
-                {isLoading
-                  ? isEditing
-                    ? "Saving changes..."
-                    : "Creating event..."
-                  : isEditing
-                  ? "Save Changes"
-                  : "Create event"}
+                {isLoading ? (
+                  <span className="btn-loading-content">
+                    <span className="btn-spinner" aria-hidden="true"></span>
+                    {isEditing ? "Saving changes..." : "Creating event..."}
+                  </span>
+                ) : isEditing ? (
+                  "Save Changes"
+                ) : (
+                  "Create event"
+                )}
               </button>
             </form>
           )}

@@ -2,13 +2,18 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
+import {
+  consumeSessionNotice,
+  getErrorMessage,
+  throwIfNotOk,
+} from "../errors";
 
 const LOGIN_URL = "http://127.0.0.1:8000/accounts/login/";
 
 function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() => consumeSessionNotice());
   const [isLoading, setIsLoading] = useState(false);
 
   const navigate = useNavigate();
@@ -31,9 +36,13 @@ function Login() {
         }),
       });
 
+      await throwIfNotOk(response, {
+        unauthorizedMessage: "Invalid username or password.",
+      });
+
       const data = await response.json();
 
-      if (response.ok && data.access && data.refresh) {
+      if (data.access && data.refresh) {
         localStorage.setItem("access", data.access);
         localStorage.setItem("refresh", data.refresh);
 
@@ -41,17 +50,12 @@ function Login() {
       } else {
         localStorage.removeItem("access");
         localStorage.removeItem("refresh");
-
-        setError(
-          data.error ||
-            data.detail ||
-            "Login failed. Check your username and password."
-        );
+        setError("Unexpected server response. Please try again.");
       }
-    } catch {
-      setError(
-        "Cannot connect to the server. Please check that Django is running."
-      );
+    } catch (err) {
+      localStorage.removeItem("access");
+      localStorage.removeItem("refresh");
+      setError(getErrorMessage(err));
     } finally {
       setIsLoading(false);
     }
@@ -110,7 +114,14 @@ function Login() {
               type="submit"
               disabled={isLoading || !username.trim() || !password}
             >
-              {isLoading ? "Signing in..." : "Sign in"}
+              {isLoading ? (
+                <span className="btn-loading-content">
+                  <span className="btn-spinner" aria-hidden="true"></span>
+                  Signing in...
+                </span>
+              ) : (
+                "Sign in"
+              )}
             </button>
           </form>
 

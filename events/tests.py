@@ -2,6 +2,7 @@ from datetime import date, time, timedelta
 import threading
 from unittest import skipIf
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import connection
 from django.utils import timezone
@@ -174,7 +175,8 @@ class EventHubAPITests(APITestCase):
         response = self.client.get("/events/")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         target = next(
-            (e for e in response.data if e["id"] == self.future_event.id), None
+            (e for e in response.data["results"] if e["id"] == self.future_event.id),
+            None,
         )
         self.assertIsNotNone(target)
         self.assertEqual(target["registered_count"], 0)
@@ -186,15 +188,16 @@ class EventHubAPITests(APITestCase):
         response2 = self.client.get("/events/")
         self.assertEqual(response2.status_code, status.HTTP_200_OK)
         target2 = next(
-            (e for e in response2.data if e["id"] == self.future_event.id), None
+            (e for e in response2.data["results"] if e["id"] == self.future_event.id),
+            None,
         )
         self.assertEqual(target2["registered_count"], 1)
         self.assertEqual(target2["spots_left"], 0)
 
     # 10. Query count remains constant (no N+1 queries) as events scale.
     def test_event_list_constant_queries(self):
-        # Warmup or baseline query count with 2 events
-        with self.assertNumQueries(1):
+        # Warmup or baseline query count with 2 events (1 COUNT + 1 paginated SELECT)
+        with self.assertNumQueries(2):
             response = self.client.get("/events/")
             self.assertEqual(response.status_code, status.HTTP_200_OK)
 
@@ -213,11 +216,13 @@ class EventHubAPITests(APITestCase):
             )
             Registration.objects.create(user=self.user1, event=ev)
 
-        # Query count must remain exactly 1 despite having 12 events
-        with self.assertNumQueries(1):
+        # Query count must remain constant (2 queries) despite having 12 events
+        page_size = settings.REST_FRAMEWORK["PAGE_SIZE"]
+        with self.assertNumQueries(2):
             response = self.client.get("/events/")
             self.assertEqual(response.status_code, status.HTTP_200_OK)
-            self.assertEqual(len(response.data), 12)
+            self.assertEqual(response.data["count"], 12)
+            self.assertEqual(len(response.data["results"]), min(12, page_size))
 
     # 11. Successful cancellation returns 204 and frees up the seat.
     def test_cancel_registration_success(self):
@@ -232,7 +237,8 @@ class EventHubAPITests(APITestCase):
         list_response = self.client.get("/events/")
         self.assertEqual(list_response.status_code, status.HTTP_200_OK)
         target = next(
-            (e for e in list_response.data if e["id"] == self.future_event.id), None
+            (e for e in list_response.data["results"] if e["id"] == self.future_event.id),
+            None,
         )
         self.assertEqual(target["registered_count"], 0)
         self.assertEqual(target["spots_left"], 1)
@@ -705,7 +711,7 @@ class EventSearchFilterOrderingAPITests(APITestCase):
     def test_search_by_event_title(self):
         response = self.client.get("/events/", {"search": "python"})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        titles = [ev["title"] for ev in response.data]
+        titles = [ev["title"] for ev in response.data["results"]]
         self.assertEqual(
             titles,
             ["Past Python Meetup", "Python Open Source Hackday"],
@@ -714,7 +720,7 @@ class EventSearchFilterOrderingAPITests(APITestCase):
     def test_search_by_event_description(self):
         response = self.client.get("/events/", {"search": "django"})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        ids = {ev["id"] for ev in response.data}
+        ids = {ev["id"] for ev in response.data["results"]}
         self.assertEqual(
             ids,
             {self.past_free.id, self.near_paid.id, self.mid_free.id},
@@ -723,7 +729,7 @@ class EventSearchFilterOrderingAPITests(APITestCase):
     def test_filter_free_events(self):
         response = self.client.get("/events/", {"free": "true"})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        ids = [ev["id"] for ev in response.data]
+        ids = [ev["id"] for ev in response.data["results"]]
         self.assertEqual(
             ids,
             [self.past_free.id, self.mid_free.id, self.far_free.id],
@@ -733,7 +739,7 @@ class EventSearchFilterOrderingAPITests(APITestCase):
     def test_filter_upcoming_events(self):
         response = self.client.get("/events/", {"upcoming": "true"})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        ids = [ev["id"] for ev in response.data]
+        ids = [ev["id"] for ev in response.data["results"]]
         self.assertEqual(
             ids,
             [self.near_paid.id, self.mid_free.id, self.far_free.id],
@@ -749,7 +755,7 @@ class EventSearchFilterOrderingAPITests(APITestCase):
             },
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        ids = [ev["id"] for ev in response.data]
+        ids = [ev["id"] for ev in response.data["results"]]
         self.assertEqual(ids, [self.near_paid.id, self.mid_free.id])
 
     def test_combining_multiple_filters_and_ordering(self):
@@ -765,14 +771,14 @@ class EventSearchFilterOrderingAPITests(APITestCase):
             },
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        ids = [ev["id"] for ev in response.data]
+        ids = [ev["id"] for ev in response.data["results"]]
         self.assertEqual(ids, [self.mid_free.id])
 
     def test_ordering_date_ascending_and_descending(self):
         asc_res = self.client.get("/events/", {"ordering": "date"})
         self.assertEqual(asc_res.status_code, status.HTTP_200_OK)
         self.assertEqual(
-            [ev["id"] for ev in asc_res.data],
+            [ev["id"] for ev in asc_res.data["results"]],
             [
                 self.past_free.id,
                 self.near_paid.id,
@@ -784,7 +790,7 @@ class EventSearchFilterOrderingAPITests(APITestCase):
         desc_res = self.client.get("/events/", {"ordering": "-date"})
         self.assertEqual(desc_res.status_code, status.HTTP_200_OK)
         self.assertEqual(
-            [ev["id"] for ev in desc_res.data],
+            [ev["id"] for ev in desc_res.data["results"]],
             [
                 self.far_free.id,
                 self.mid_free.id,
@@ -811,7 +817,8 @@ class EventSearchFilterOrderingAPITests(APITestCase):
             )
 
     def test_filtered_event_list_uses_single_query(self):
-        with self.assertNumQueries(1):
+        # 2 queries: 1 COUNT(*) + 1 paginated SELECT ... LIMIT/OFFSET
+        with self.assertNumQueries(2):
             response = self.client.get(
                 "/events/",
                 {
@@ -822,6 +829,160 @@ class EventSearchFilterOrderingAPITests(APITestCase):
                 },
             )
             self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+
+class EventPaginationAPITests(APITestCase):
+    def setUp(self):
+        self.creator = User.objects.create_user(
+            username="page_creator", password="password123"
+        )
+        today = timezone.localtime(timezone.now()).date()
+        self.page_size = settings.REST_FRAMEWORK["PAGE_SIZE"]
+
+        # Create 15 events across multiple dates, including several sharing the
+        # exact same date and time to verify deterministic tie-breaking by id.
+        self.events = []
+        for i in range(15):
+            day_offset = (i // 3) + 1  # 3 events per day share the same date
+            if i >= 12:
+                day_offset = -1  # 3 past events for upcoming=true filter tests
+            is_free = i % 2 == 0
+            title_prefix = "Python" if i < 10 else "Design"
+            ev = Event.objects.create(
+                creator=self.creator,
+                title=f"{title_prefix} Event {i:02d}",
+                description=f"Detailed description for event {i}",
+                date=today + timedelta(days=day_offset),
+                time=time(10, 0),
+                venue=f"Hall {i}",
+                capacity=20,
+                price=0.00 if is_free else 25.00,
+            )
+            self.events.append(ev)
+
+    def test_pagination_response_structure(self):
+        response = self.client.get("/events/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            set(response.data.keys()),
+            {"count", "next", "previous", "results"},
+        )
+        self.assertEqual(response.data["count"], 15)
+        self.assertIsNotNone(response.data["next"])
+        self.assertIn("page=2", response.data["next"])
+        self.assertIsNone(response.data["previous"])
+        self.assertIsInstance(response.data["results"], list)
+
+        # Empty result set still uses paginated structure
+        empty_res = self.client.get("/events/", {"search": "no_such_event_xyz"})
+        self.assertEqual(empty_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            empty_res.data,
+            {"count": 0, "next": None, "previous": None, "results": []},
+        )
+
+    def test_pagination_page_size(self):
+        page1 = self.client.get("/events/", {"page": 1})
+        self.assertEqual(page1.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(page1.data["results"]), self.page_size)
+        self.assertIsNone(page1.data["previous"])
+        self.assertIsNotNone(page1.data["next"])
+
+        page2 = self.client.get("/events/", {"page": 2})
+        self.assertEqual(page2.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(page2.data["results"]), self.page_size)
+        self.assertIsNotNone(page2.data["previous"])
+        self.assertIsNotNone(page2.data["next"])
+
+        # 15 total items with page_size=6 -> 3 items on page 3
+        expected_last_count = 15 - (2 * self.page_size)
+        page3 = self.client.get("/events/", {"page": 3})
+        self.assertEqual(page3.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(page3.data["results"]), expected_last_count)
+        self.assertIsNotNone(page3.data["previous"])
+        self.assertIsNone(page3.data["next"])
+
+    def test_no_repeated_items_across_pages_and_deterministic_ordering(self):
+        for ordering_param, orm_order in [
+            ("date", ("date", "time", "id")),
+            ("-date", ("-date", "-time", "-id")),
+        ]:
+            collected_ids = []
+            url = f"/events/?ordering={ordering_param}"
+            while url:
+                res = self.client.get(url)
+                self.assertEqual(res.status_code, status.HTTP_200_OK)
+                collected_ids.extend(item["id"] for item in res.data["results"])
+                url = res.data["next"]
+
+            expected_ids = list(
+                Event.objects.order_by(*orm_order).values_list("id", flat=True)
+            )
+            self.assertEqual(len(collected_ids), 15)
+            self.assertEqual(len(set(collected_ids)), 15)
+            self.assertEqual(collected_ids, expected_ids)
+
+    def test_search_and_filters_work_with_pagination(self):
+        # Create additional matching events so filtered results span > 1 page (> 6 items)
+        today = timezone.localtime(timezone.now()).date()
+        for j in range(4):
+            Event.objects.create(
+                creator=self.creator,
+                title=f"Python Extra Free {j}",
+                description="Extra upcoming free python session",
+                date=today + timedelta(days=10 + j),
+                time=time(12, 0),
+                venue="Extra Hall",
+                capacity=15,
+                price=0.00,
+            )
+
+        # Matching events:
+        # From setUp: i in 0..9 with i % 2 == 0 and day_offset > 0 -> i = 0,2,4,6,8 (5 events)
+        # Plus 4 extra events = 9 matching events total
+        params = {
+            "search": "python",
+            "free": "true",
+            "upcoming": "true",
+            "ordering": "-date",
+        }
+        page1 = self.client.get("/events/", {**params, "page": 1})
+        self.assertEqual(page1.status_code, status.HTTP_200_OK)
+        self.assertEqual(page1.data["count"], 9)
+        self.assertEqual(len(page1.data["results"]), self.page_size)
+        self.assertIsNone(page1.data["previous"])
+        self.assertIsNotNone(page1.data["next"])
+        self.assertIn("search=python", page1.data["next"])
+        self.assertIn("free=true", page1.data["next"])
+        self.assertIn("upcoming=true", page1.data["next"])
+        self.assertIn("ordering=-date", page1.data["next"])
+        self.assertIn("page=2", page1.data["next"])
+
+        page2 = self.client.get(page1.data["next"])
+        self.assertEqual(page2.status_code, status.HTTP_200_OK)
+        self.assertEqual(page2.data["count"], 9)
+        self.assertEqual(len(page2.data["results"]), 9 - self.page_size)
+        self.assertIsNone(page2.data["next"])
+        self.assertIsNotNone(page2.data["previous"])
+
+        page1_ids = [item["id"] for item in page1.data["results"]]
+        page2_ids = [item["id"] for item in page2.data["results"]]
+        self.assertEqual(len(set(page1_ids) & set(page2_ids)), 0)
+        self.assertEqual(len(page1_ids) + len(page2_ids), 9)
+
+        for item in page1.data["results"] + page2.data["results"]:
+            self.assertIn("python", item["title"].lower())
+            self.assertEqual(float(item["price"]), 0.0)
+            self.assertGreater(item["date"], str(today))
+
+    def test_invalid_page_numbers_return_404(self):
+        for bad_page in ["0", "-1", "abc", "999"]:
+            response = self.client.get("/events/", {"page": bad_page})
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_404_NOT_FOUND,
+                f"Expected 404 for page={bad_page}, got {response.status_code}",
+            )
 
 
 

@@ -1,3 +1,9 @@
+import {
+  ApiError,
+  SESSION_EXPIRED_MESSAGE,
+  setSessionExpiredNotice,
+} from "./errors";
+
 const API_BASE = "http://127.0.0.1:8000";
 const REFRESH_URL = `${API_BASE}/accounts/token/refresh/`;
 
@@ -7,6 +13,7 @@ let refreshPromise = null;
 function clearSessionAndRedirect() {
   localStorage.removeItem("access");
   localStorage.removeItem("refresh");
+  setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE);
   window.location.href = "/";
 }
 
@@ -67,10 +74,16 @@ export async function apiFetch(url, options = {}) {
       err.message === "REFRESH_REJECTED"
     ) {
       clearSessionAndRedirect();
-      throw new Error("Your session has expired. Please log in again.", { cause: err });
+      throw new ApiError(SESSION_EXPIRED_MESSAGE, 401);
     }
     throw err; // network error: don't log the user out
   }
 
-  return sendRequest(url, options, newToken); // retried once, returned as-is
+  const retryResponse = await sendRequest(url, options, newToken);
+  if (retryResponse.status === 401) {
+    clearSessionAndRedirect();
+    throw new ApiError(SESSION_EXPIRED_MESSAGE, 401);
+  }
+
+  return retryResponse;
 }

@@ -1494,14 +1494,92 @@ button {
   gap: var(--space-4);
 }
 
+@media (min-width: 540px) {
+  .create-event-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
 .create-event-row > div {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .create-event-card button[type="submit"] {
   width: 100%;
   margin-top: var(--space-2);
+}
+
+/* Standardized Error Banner with Retry / Recovery Action */
+.error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.error-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.error-action-btn {
+  min-height: 38px;
+  padding: 0 var(--space-3);
+  font-size: 0.85rem;
+}
+
+/* Inline Loading Indicator */
+.loading-inline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-6) 0;
+  color: var(--color-pine-muted);
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+/* Pagination Bar */
+.pagination-bar {
+  margin-top: var(--space-8);
+  padding: var(--space-4) var(--space-6);
+  background: var(--color-white);
+  border: 1px solid var(--color-pine-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.pagination-info {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+}
+
+.pagination-page-label {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--color-pine);
+}
+
+.pagination-count-label {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--color-pine-muted);
+}
+
+.pagination-btn {
+  min-width: 118px;
 }
 
 /* Delete Confirmation Modal */
@@ -1783,6 +1861,35 @@ button {
 
   .event-card-actions button {
     flex: 1;
+  }
+
+  .pagination-bar {
+    flex-wrap: wrap;
+    padding: var(--space-4);
+    gap: var(--space-3);
+  }
+
+  .pagination-info {
+    order: -1;
+    width: 100%;
+  }
+
+  .pagination-btn {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .error-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .error-banner-actions {
+    width: 100%;
+  }
+
+  .error-action-btn {
+    width: 100%;
   }
 }
 

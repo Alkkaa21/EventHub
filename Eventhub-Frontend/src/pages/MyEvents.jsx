@@ -52,42 +52,43 @@ function MyEvents() {
   const navigate = useNavigate();
 
   const [events, setEvents] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loadedKey, setLoadedKey] = useState(-1);
+  const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState("");
   const [feedbackMessage, setFeedbackMessage] = useState("");
   const [feedbackType, setFeedbackType] = useState("");
   const [eventToDelete, setEventToDelete] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
 
+  const loading = loadedKey !== retryKey;
+
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
     async function fetchMyEvents() {
       try {
-        const response = await apiFetch(MY_EVENTS_URL);
+        const response = await apiFetch(MY_EVENTS_URL, {
+          signal: controller.signal,
+        });
         await throwIfNotOk(response);
 
         const data = await response.json();
-        if (!cancelled) {
-          setEvents(data);
-        }
+        setError("");
+        setEvents(Array.isArray(data) ? data : data.results || []);
       } catch (err) {
-        if (!cancelled) {
-          setError(getErrorMessage(err));
-        }
+        if (err.name === "AbortError") return;
+        setError(getErrorMessage(err));
       } finally {
-        if (!cancelled) {
-          setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoadedKey(retryKey);
         }
       }
     }
 
     fetchMyEvents();
 
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    return () => controller.abort();
+  }, [retryKey]);
 
   function openDeleteDialog(event) {
     setFeedbackMessage("");
@@ -208,10 +209,19 @@ function MyEvents() {
           </section>
         )}
 
-        {error && (
-          <p className="events-error" role="alert">
-            {error}
-          </p>
+        {!loading && error && (
+          <div className="events-error error-banner" role="alert">
+            <span>{error}</span>
+            <div className="error-banner-actions">
+              <button
+                type="button"
+                className="secondary-button error-action-btn"
+                onClick={() => setRetryKey((k) => k + 1)}
+              >
+                Try Again
+              </button>
+            </div>
+          </div>
         )}
 
         {!loading && !error && events.length === 0 && (

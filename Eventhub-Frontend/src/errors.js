@@ -1,4 +1,7 @@
 export const NETWORK_ERROR_MESSAGE = "Cannot connect to the server.";
+export const SESSION_EXPIRED_MESSAGE =
+  "Your session has expired. Please log in again.";
+const SESSION_NOTICE_KEY = "eventhub_auth_notice";
 
 // Keys whose messages should be shown without a "field: " prefix
 const UNPREFIXED_KEYS = ["non_field_errors", "detail", "error"];
@@ -9,6 +12,27 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
   }
+}
+
+export function setSessionExpiredNotice(message = SESSION_EXPIRED_MESSAGE) {
+  try {
+    sessionStorage.setItem(SESSION_NOTICE_KEY, message);
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+export function consumeSessionNotice() {
+  try {
+    const message = sessionStorage.getItem(SESSION_NOTICE_KEY);
+    if (message) {
+      sessionStorage.removeItem(SESSION_NOTICE_KEY);
+      return message;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return "";
 }
 
 // Turns DRF validation data into one readable string.
@@ -33,7 +57,7 @@ function flattenMessages(data) {
 }
 
 // Reads a failed Response and returns an ApiError with a friendly message.
-export async function parseErrorResponse(response) {
+export async function parseErrorResponse(response, options = {}) {
   let data = null;
   try {
     data = await response.json();
@@ -45,9 +69,12 @@ export async function parseErrorResponse(response) {
   let message;
 
   if (status === 401) {
-    message = "Your session has expired. Please log in again.";
+    message = options.unauthorizedMessage || SESSION_EXPIRED_MESSAGE;
   } else if (status === 403) {
     message = "You don't have permission to do this.";
+  } else if (status === 404) {
+    message =
+      flattenMessages(data) || "The requested item could not be found.";
   } else if (status === 400) {
     message =
       flattenMessages(data) || "Invalid request. Please check your input.";
@@ -62,9 +89,9 @@ export async function parseErrorResponse(response) {
 }
 
 // Call right after fetch/apiFetch: does nothing if OK, throws ApiError if not.
-export async function throwIfNotOk(response) {
+export async function throwIfNotOk(response, options = {}) {
   if (!response.ok) {
-    throw await parseErrorResponse(response);
+    throw await parseErrorResponse(response, options);
   }
 }
 

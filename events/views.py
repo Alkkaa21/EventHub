@@ -8,6 +8,7 @@ from django.utils.dateparse import parse_date
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
 from .models import Event, Registration
@@ -206,6 +207,17 @@ class EventListView(APIView):
         events, errors = _filter_and_order_events(queryset, request.query_params)
         if errors is not None:
             return Response(errors, status=status.HTTP_400_BAD_REQUEST)
+
+        pagination_class = api_settings.DEFAULT_PAGINATION_CLASS
+        paginator = pagination_class() if pagination_class else None
+        if paginator is not None:
+            page = paginator.paginate_queryset(events, request, view=self)
+            if page is not None:
+                serializer = EventSerializer(
+                    page, many=True, context={"request": request}
+                )
+                return paginator.get_paginated_response(serializer.data)
+
         serializer = EventSerializer(events, many=True, context={"request": request})
         return Response(serializer.data)
 
@@ -253,9 +265,11 @@ class MyRegistrationsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        registrations = Registration.objects.filter(
-            user=request.user
-        ).select_related("event")
+        registrations = (
+            Registration.objects.filter(user=request.user)
+            .select_related("event")
+            .order_by("event__date", "event__time", "id")
+        )
 
         serializer = RegistrationSerializer(registrations, many=True)
         return Response(serializer.data)
