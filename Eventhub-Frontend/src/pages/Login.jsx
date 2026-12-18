@@ -2,13 +2,14 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
+import { API_BASE } from "../api";
 import {
   consumeSessionNotice,
   getErrorMessage,
   throwIfNotOk,
 } from "../errors";
 
-const LOGIN_URL = "http://127.0.0.1:8000/accounts/login/";
+const LOGIN_URL = `${API_BASE}/accounts/login/`;
 
 function Login() {
   const [username, setUsername] = useState("");

@@ -329,21 +329,22 @@ class EventRegistrationConcurrencyTests(APITransactionTestCase):
             price=50.00,
         )
 
-        # 5 distinct competing users
+        # 10 distinct competing users
         self.competing_users = [
             User.objects.create_user(
                 username=f"competitor_{i}", password="password123"
             )
-            for i in range(5)
+            for i in range(10)
         ]
 
     def test_concurrent_registration_race_condition(self):
         """
-        Five threads register concurrently for an event with capacity=1.
-        Exactly one registration must succeed with HTTP 201, while all others
+        Ten threads register concurrently for an event with capacity=1.
+        Exactly one registration must succeed with HTTP 201, while all 9 others
         must be rejected with HTTP 400 ('This event is full.').
         """
         results = []
+        results_lock = threading.Lock()
         threads = []
         barrier = threading.Barrier(len(self.competing_users))
 
@@ -363,7 +364,8 @@ class EventRegistrationConcurrencyTests(APITransactionTestCase):
                     {"event": self.event.id},
                     format="json",
                 )
-                results.append((user.username, response.status_code, response.data))
+                with results_lock:
+                    results.append((user.username, response.status_code, response.data))
             finally:
                 # Close DB connection for this thread to avoid connection pool exhaustion
                 connection.close()
@@ -381,7 +383,7 @@ class EventRegistrationConcurrencyTests(APITransactionTestCase):
         success_count = status_codes.count(status.HTTP_201_CREATED)
         rejected_count = status_codes.count(status.HTTP_400_BAD_REQUEST)
 
-        self.assertEqual(len(results), 5)
+        self.assertEqual(len(results), 10)
         self.assertEqual(
             success_count,
             1,
@@ -389,9 +391,12 @@ class EventRegistrationConcurrencyTests(APITransactionTestCase):
         )
         self.assertEqual(
             rejected_count,
-            4,
-            f"Expected exactly 4 rejections, got {rejected_count}. Statuses: {status_codes}",
+            9,
+            f"Expected exactly 9 rejections, got {rejected_count}. Statuses: {status_codes}",
         )
+        for _, code, data in results:
+            if code == status.HTTP_400_BAD_REQUEST:
+                self.assertIn("This event is full.", str(data))
 
         # Confirm database state: exactly 1 registration created
         db_registrations = Registration.objects.filter(event=self.event)

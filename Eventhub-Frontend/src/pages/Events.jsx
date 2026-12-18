@@ -2,11 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/Navbar";
-import { apiFetch } from "../api";
+import { API_BASE, apiFetch } from "../api";
 import { throwIfNotOk, getErrorMessage, ApiError } from "../errors";
 
-const EVENTS_URL = "http://127.0.0.1:8000/events/";
-const REGISTER_URL = "http://127.0.0.1:8000/events/register/";
+const EVENTS_URL = `${API_BASE}/events/`;
+const REGISTER_URL = `${API_BASE}/events/register/`;
 
 // Format the event date, for example: 11 Dec 2027
 function formatDate(dateString) {

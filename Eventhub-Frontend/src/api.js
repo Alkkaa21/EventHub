@@ -4,7 +4,8 @@ import {
   setSessionExpiredNotice,
 } from "./errors";
 
-const API_BASE = "http://127.0.0.1:8000";
+export const API_BASE =
+  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 const REFRESH_URL = `${API_BASE}/accounts/token/refresh/`;
 
 // Shared promise: while a refresh is in flight, every 401 waits for the same one.

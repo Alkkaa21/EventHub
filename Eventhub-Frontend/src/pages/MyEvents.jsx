@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
-import { apiFetch } from "../api";
+import { API_BASE, apiFetch } from "../api";
 import { throwIfNotOk, getErrorMessage, ApiError } from "../errors";
 
-const MY_EVENTS_URL = "http://127.0.0.1:8000/events/my-events/";
-const EVENT_DETAIL_BASE_URL = "http://127.0.0.1:8000/events/";
+const MY_EVENTS_URL = `${API_BASE}/events/my-events/`;
+const EVENT_DETAIL_BASE_URL = `${API_BASE}/events/`;
 
 function formatDate(dateString) {
   if (!dateString) return "Date unavailable";

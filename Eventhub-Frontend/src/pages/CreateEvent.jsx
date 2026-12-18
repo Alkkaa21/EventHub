@@ -1,4 +1,4 @@
-import { apiFetch } from "../api";
+import { API_BASE, apiFetch } from "../api";
 import {
   throwIfNotOk,
   getErrorMessage,
@@ -9,7 +9,7 @@ import { useState, useEffect } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import Navbar from "../components/Navbar";
 
-const CREATE_API_URL = "http://127.0.0.1:8000/events/create/";
+const CREATE_API_URL = `${API_BASE}/events/create/`;
 
 function eventToFormData(ev) {
   if (!ev) {
@@ -63,7 +63,7 @@ function CreateEvent() {
 
     async function fetchEvent() {
       try {
-        const response = await apiFetch(`http://127.0.0.1:8000/events/${id}/`, {
+        const response = await apiFetch(`${API_BASE}/events/${id}/`, {
           signal: controller.signal,
         });
         await throwIfNotOk(response);
@@ -121,7 +121,7 @@ function CreateEvent() {
 
     try {
       const url = isEditing
-        ? `http://127.0.0.1:8000/events/${id}/`
+        ? `${API_BASE}/events/${id}/`
         : CREATE_API_URL;
       const method = isEditing ? "PATCH" : "POST";
 
