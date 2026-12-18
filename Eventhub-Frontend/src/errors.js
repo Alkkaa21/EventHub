@@ -2,37 +2,51 @@ export const NETWORK_ERROR_MESSAGE = "Cannot connect to the server.";
 export const SESSION_EXPIRED_MESSAGE =
   "Your session has expired. Please log in again.";
 const SESSION_NOTICE_KEY = "eventhub_auth_notice";
+const SESSION_NOTICE_TYPE_KEY = "eventhub_auth_notice_type";
 
 // Keys whose messages should be shown without a "field: " prefix
 const UNPREFIXED_KEYS = ["non_field_errors", "detail", "error"];
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, fieldErrors = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.fieldErrors = fieldErrors;
   }
 }
 
-export function setSessionExpiredNotice(message = SESSION_EXPIRED_MESSAGE) {
+export function setAuthNotice(message, type = "error") {
   try {
     sessionStorage.setItem(SESSION_NOTICE_KEY, message);
+    sessionStorage.setItem(SESSION_NOTICE_TYPE_KEY, type);
   } catch {
     // Ignore storage errors in restricted environments
   }
 }
 
-export function consumeSessionNotice() {
+export function consumeAuthNotice() {
   try {
     const message = sessionStorage.getItem(SESSION_NOTICE_KEY);
+    const type = sessionStorage.getItem(SESSION_NOTICE_TYPE_KEY) || "error";
     if (message) {
       sessionStorage.removeItem(SESSION_NOTICE_KEY);
-      return message;
+      sessionStorage.removeItem(SESSION_NOTICE_TYPE_KEY);
+      return { message, type };
     }
   } catch {
     // Ignore storage errors
   }
-  return "";
+  return null;
+}
+
+export function setSessionExpiredNotice(message = SESSION_EXPIRED_MESSAGE) {
+  setAuthNotice(message, "error");
+}
+
+export function consumeSessionNotice() {
+  const notice = consumeAuthNotice();
+  return notice ? notice.message : "";
 }
 
 // Turns DRF validation data into one readable string.
@@ -56,6 +70,21 @@ function flattenMessages(data) {
   return String(data);
 }
 
+// Extracts per-field validation messages from DRF 400 error payloads.
+export function extractFieldErrors(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return {};
+  }
+  const fields = {};
+  Object.entries(data).forEach(([key, value]) => {
+    if (!UNPREFIXED_KEYS.includes(key)) {
+      const text = flattenMessages(value);
+      if (text) fields[key] = text;
+    }
+  });
+  return fields;
+}
+
 // Reads a failed Response and returns an ApiError with a friendly message.
 export async function parseErrorResponse(response, options = {}) {
   let data = null;
@@ -67,6 +96,7 @@ export async function parseErrorResponse(response, options = {}) {
 
   const status = response.status;
   let message;
+  let fieldErrors = null;
 
   if (status === 401) {
     message = options.unauthorizedMessage || SESSION_EXPIRED_MESSAGE;
@@ -76,6 +106,7 @@ export async function parseErrorResponse(response, options = {}) {
     message =
       flattenMessages(data) || "The requested item could not be found.";
   } else if (status === 400) {
+    fieldErrors = extractFieldErrors(data);
     message =
       flattenMessages(data) || "Invalid request. Please check your input.";
   } else if (status >= 500) {
@@ -85,7 +116,7 @@ export async function parseErrorResponse(response, options = {}) {
       flattenMessages(data) || "Something went wrong. Please try again.";
   }
 
-  return new ApiError(message, status);
+  return new ApiError(message, status, fieldErrors);
 }
 
 // Call right after fetch/apiFetch: does nothing if OK, throws ApiError if not.

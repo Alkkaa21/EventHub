@@ -1,5 +1,6 @@
 import { Navigate } from "react-router-dom";
 import { jwtDecode } from "jwt-decode";
+import { clearAuthTokens, getRefreshToken } from "../api";
 import { setSessionExpiredNotice } from "../errors";
 
 function isTokenValid(token) {
@@ -15,13 +16,12 @@ function isTokenValid(token) {
 function ProtectedRoute({ children }) {
   // The access token may be expired; apiFetch refreshes it on demand.
   // The session is only dead when the refresh token is gone or expired.
-  const refreshToken = localStorage.getItem("refresh");
+  const refreshToken = getRefreshToken();
   if (!isTokenValid(refreshToken)) {
     if (refreshToken) {
       setSessionExpiredNotice();
     }
-    localStorage.removeItem("access");
-    localStorage.removeItem("refresh");
+    clearAuthTokens();
     return <Navigate to="/" replace />;
   }
 

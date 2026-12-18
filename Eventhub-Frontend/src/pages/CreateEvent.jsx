@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch } from "../api";
+import { API_BASE, apiFetch, clearAuthTokens, getRefreshToken } from "../api";
 import {
   throwIfNotOk,
   getErrorMessage,
@@ -112,7 +112,7 @@ function CreateEvent() {
       return;
     }
 
-    if (!localStorage.getItem("refresh")) {
+    if (!getRefreshToken()) {
       setError(`Please log in before ${isEditing ? "editing" : "creating"} an event.`);
       return;
     }
@@ -141,8 +141,7 @@ function CreateEvent() {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setSessionExpiredNotice();
-        localStorage.removeItem("access");
-        localStorage.removeItem("refresh");
+        clearAuthTokens();
         navigate("/");
         return;
       }

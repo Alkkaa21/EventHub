@@ -11,9 +11,40 @@ const REFRESH_URL = `${API_BASE}/accounts/token/refresh/`;
 // Shared promise: while a refresh is in flight, every 401 waits for the same one.
 let refreshPromise = null;
 
-function clearSessionAndRedirect() {
+export function getAccessToken() {
+  return localStorage.getItem("access") || sessionStorage.getItem("access");
+}
+
+export function getRefreshToken() {
+  return localStorage.getItem("refresh") || sessionStorage.getItem("refresh");
+}
+
+export function clearAuthTokens() {
   localStorage.removeItem("access");
   localStorage.removeItem("refresh");
+  sessionStorage.removeItem("access");
+  sessionStorage.removeItem("refresh");
+}
+
+export function setAuthTokens(access, refresh, rememberMe = true) {
+  clearAuthTokens();
+  const storage = rememberMe ? localStorage : sessionStorage;
+  storage.setItem("access", access);
+  storage.setItem("refresh", refresh);
+}
+
+function updateStoredTokens(access, refresh = null) {
+  const storage = localStorage.getItem("refresh")
+    ? localStorage
+    : sessionStorage;
+  storage.setItem("access", access);
+  if (refresh) {
+    storage.setItem("refresh", refresh);
+  }
+}
+
+function clearSessionAndRedirect() {
+  clearAuthTokens();
   setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE);
   window.location.href = "/";
 }
@@ -22,7 +53,7 @@ async function refreshAccessToken() {
   if (refreshPromise) return refreshPromise;
 
   refreshPromise = (async () => {
-    const refresh = localStorage.getItem("refresh");
+    const refresh = getRefreshToken();
     if (!refresh) throw new Error("NO_REFRESH_TOKEN");
 
     const response = await fetch(REFRESH_URL, {
@@ -34,9 +65,8 @@ async function refreshAccessToken() {
     if (!response.ok) throw new Error("REFRESH_REJECTED");
 
     const data = await response.json();
-    localStorage.setItem("access", data.access);
-    // Only present if ROTATE_REFRESH_TOKENS is enabled in SimpleJWT
-    if (data.refresh) localStorage.setItem("refresh", data.refresh);
+    // Refresh token only present if ROTATE_REFRESH_TOKENS is enabled in SimpleJWT
+    updateStoredTokens(data.access, data.refresh || null);
 
     return data.access;
   })().finally(() => {
@@ -57,11 +87,7 @@ function sendRequest(url, options, token) {
 }
 
 export async function apiFetch(url, options = {}) {
-  const response = await sendRequest(
-    url,
-    options,
-    localStorage.getItem("access")
-  );
+  const response = await sendRequest(url, options, getAccessToken());
 
   if (response.status !== 401) return response;
 

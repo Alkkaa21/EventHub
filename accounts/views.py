@@ -1,10 +1,12 @@
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework import status
 from django.contrib.auth import authenticate
-from rest_framework_simplejwt.tokens import RefreshToken
+from django.contrib.auth.models import User
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
-from .serializers import RegisterSerializer, LoginSerializer
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from .serializers import LoginSerializer, RegisterSerializer
 
 
 class RegisterView(APIView):
@@ -15,12 +17,12 @@ class RegisterView(APIView):
             serializer.save()
             return Response(
                 {"message": "User created successfully"},
-                status=status.HTTP_201_CREATED
+                status=status.HTTP_201_CREATED,
             )
 
         return Response(
             serializer.errors,
-            status=status.HTTP_400_BAD_REQUEST
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
 
@@ -30,15 +32,25 @@ class LoginView(APIView):
         # Raises ValidationError -> DRF automatically responds with 400
         serializer.is_valid(raise_exception=True)
 
-        user = authenticate(
-            username=serializer.validated_data["username"],
-            password=serializer.validated_data["password"]
-        )
+        identifier = serializer.validated_data["identifier"]
+        password = serializer.validated_data["password"]
+
+        user = authenticate(request=request, username=identifier, password=password)
+        if user is None:
+            for candidate in User.objects.filter(email__iexact=identifier):
+                authenticated = authenticate(
+                    request=request,
+                    username=candidate.username,
+                    password=password,
+                )
+                if authenticated is not None:
+                    user = authenticated
+                    break
 
         if user is None:
             return Response(
                 {"error": "Invalid credentials"},
-                status=status.HTTP_401_UNAUTHORIZED
+                status=status.HTTP_401_UNAUTHORIZED,
             )
 
         refresh = RefreshToken.for_user(user)
@@ -48,7 +60,7 @@ class LoginView(APIView):
                 "refresh": str(refresh),
                 "access": str(refresh.access_token),
             },
-            status=status.HTTP_200_OK
+            status=status.HTTP_200_OK,
         )
 
 
@@ -56,6 +68,10 @@ class ProfileView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        return Response({
-            "username": request.user.username
-        })
+        return Response(
+            {
+                "username": request.user.username,
+                "email": request.user.email,
+                "full_name": request.user.get_full_name(),
+            }
+        )

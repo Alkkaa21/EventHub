@@ -1,5 +1,10 @@
-import { API_BASE, apiFetch } from "../api";
-import { throwIfNotOk, getErrorMessage, ApiError } from "../errors";
+import { API_BASE, apiFetch, clearAuthTokens } from "../api";
+import {
+  throwIfNotOk,
+  getErrorMessage,
+  ApiError,
+  setSessionExpiredNotice,
+} from "../errors";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
@@ -118,8 +123,8 @@ function MyRegistrations() {
       setFeedbackType("success");
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        localStorage.removeItem("access");
-        localStorage.removeItem("refresh");
+        setSessionExpiredNotice();
+        clearAuthTokens();
         navigate("/");
         return;
       }

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { clearAuthTokens } from "../api";
 
 function Navbar({ minimal = false }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -13,8 +14,7 @@ function Navbar({ minimal = false }) {
 
   function handleLogout() {
     setMenuOpen(false);
-    localStorage.removeItem("access");
-    localStorage.removeItem("refresh");
+    clearAuthTokens();
     navigate("/");
   }
 

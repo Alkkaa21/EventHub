@@ -2,8 +2,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/Navbar";
-import { API_BASE, apiFetch } from "../api";
-import { throwIfNotOk, getErrorMessage, ApiError } from "../errors";
+import { API_BASE, apiFetch, clearAuthTokens } from "../api";
+import {
+  throwIfNotOk,
+  getErrorMessage,
+  ApiError,
+  setSessionExpiredNotice,
+} from "../errors";
 
 const EVENTS_URL = `${API_BASE}/events/`;
 const REGISTER_URL = `${API_BASE}/events/register/`;
@@ -325,8 +330,8 @@ function Events() {
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        localStorage.removeItem("access");
-        localStorage.removeItem("refresh");
+        setSessionExpiredNotice();
+        clearAuthTokens();
         navigate("/");
         return;
       }
