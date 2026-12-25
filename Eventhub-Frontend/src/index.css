@@ -581,6 +581,11 @@ button {
   font-size: 0.96rem;
 }
 
+/* Exceed global input:not([type="checkbox"]):not([type="radio"]) specificity (0,2,1) */
+.hero-search-form .hero-search-input-wrap .events-search-input {
+  padding: 0 var(--space-12) 0 34px;
+}
+
 .events-search-input:focus {
   border-color: transparent;
   box-shadow: none;
