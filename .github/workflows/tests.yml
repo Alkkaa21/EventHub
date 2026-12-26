@@ -1,0 +1,88 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: eventhub_test
+          POSTGRES_USER: eventhub_user
+          POSTGRES_PASSWORD: ci_throwaway_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U eventhub_user -d eventhub_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    # Deliberately omit DATABASE_URL because backend/settings.py enforces
+    # ssl_require=True when DATABASE_URL is set, which the CI service
+    # container does not configure.
+    env:
+      DJANGO_DEBUG: "True"
+      DJANGO_SECRET_KEY: "ci-throwaway-secret-key-not-for-production"
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
+      DB_NAME: eventhub_test
+      DB_USER: eventhub_user
+      DB_PASSWORD: ci_throwaway_password
+      DB_HOST: localhost
+      DB_PORT: "5432"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Django tests
+        run: python manage.py test
+
+  frontend:
+    name: Frontend Build
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: Eventhub-Frontend
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Eventhub-Frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+        env:
+          VITE_API_BASE_URL: http://127.0.0.1:8000
