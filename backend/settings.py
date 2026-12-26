@@ -241,3 +241,7 @@ LOGGING = {
         },
     },
 }
+# Razorpay test-mode payment settings (keep RAZORPAY_KEY_SECRET backend-only)
+RAZORPAY_KEY_ID = os.environ.get('RAZORPAY_KEY_ID', '')
+RAZORPAY_KEY_SECRET = os.environ.get('RAZORPAY_KEY_SECRET', '')
+SEAT_HOLD_MINUTES = int(os.environ.get('SEAT_HOLD_MINUTES', '10'))

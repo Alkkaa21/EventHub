@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     CancelRegistrationView,
+    CreatePaymentOrderView,
     EventCreateView,
     EventDetailUpdateView,
     EventListView,
@@ -11,6 +12,7 @@ from .views import (
     OrganizerDashboardView,
     RegisterForEventView,
     TicketCheckInView,
+    VerifyPaymentView,
 )
 
 urlpatterns = [
@@ -24,4 +26,6 @@ urlpatterns = [
     path("my-registrations/", MyRegistrationsView.as_view(), name="my-registrations"),
     path("my-tickets/", MyTicketsView.as_view(), name="my-tickets"),
     path("tickets/check-in/", TicketCheckInView.as_view(), name="ticket-check-in"),
+    path("payments/create-order/", CreatePaymentOrderView.as_view(), name="payment-create-order"),
+    path("payments/verify/", VerifyPaymentView.as_view(), name="payment-verify"),
 ]
