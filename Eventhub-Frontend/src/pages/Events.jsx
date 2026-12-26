@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { API_BASE, apiFetch, clearAuthTokens } from "../api";
+import { loadRazorpayScript } from "../razorpay";
 import {
   throwIfNotOk,
   getErrorMessage,
@@ -12,6 +13,12 @@ import {
 
 const EVENTS_URL = `${API_BASE}/events/`;
 const REGISTER_URL = `${API_BASE}/events/register/`;
+const CREATE_ORDER_URL = `${API_BASE}/events/payments/create-order/`;
+const VERIFY_PAYMENT_URL = `${API_BASE}/events/payments/verify/`;
+
+function isPaidEvent(event) {
+  return Number(event.price) > 0;
+}
 
 // Format the event date for lineup display, e.g. { dayMonth: "11 DEC", year: "2027" }
 function formatLineupDate(dateString) {
@@ -80,6 +87,7 @@ function Events() {
   const [errorStatus, setErrorStatus] = useState(null);
   const [toasts, setToasts] = useState([]);
   const [registeringEventId, setRegisteringEventId] = useState(null);
+  const [paymentStage, setPaymentStage] = useState(null);
   const [justRegisteredId, setJustRegisteredId] = useState(null);
   const [brokenImages, setBrokenImages] = useState({});
   const [selectedEvent, setSelectedEvent] = useState(null);
@@ -280,8 +288,182 @@ function Events() {
   const endItem =
     events.length > 0 ? startItem + events.length - 1 : 0;
 
-  async function handleRegister(event) {
+  function redirectToLoginOnUnauthorized() {
+    setSessionExpiredNotice();
+    clearAuthTokens();
+    navigate("/login");
+  }
+
+  async function verifyRazorpayPayment(event, paymentResponse) {
     setRegisteringEventId(event.id);
+    setPaymentStage("verifying");
+
+    try {
+      const response = await apiFetch(VERIFY_PAYMENT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          razorpay_order_id: paymentResponse.razorpay_order_id,
+          razorpay_payment_id: paymentResponse.razorpay_payment_id,
+          razorpay_signature: paymentResponse.razorpay_signature,
+        }),
+      });
+
+      if (response.status === 401) {
+        redirectToLoginOnUnauthorized();
+        return;
+      }
+
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+
+      if (response.ok) {
+        addToast(
+          data?.already_verified
+            ? `Payment already verified for "${event.title}".`
+            : `Payment verified! You are now registered for "${event.title}"!`,
+          "success"
+        );
+        setJustRegisteredId(event.id);
+        setTimeout(() => setJustRegisteredId(null), 2500);
+        setRetryKey((k) => k + 1);
+        return;
+      }
+
+      if (response.status === 409 && data?.status === "authorized") {
+        addToast(
+          data.detail ||
+            "Payment is authorized but not yet captured. Please retry shortly.",
+          "error"
+        );
+        return;
+      }
+
+      if (response.status === 409 && data?.status === "needs_review") {
+        addToast(
+          data.detail ||
+            "Payment was captured after the seat hold expired and recorded for manual review.",
+          "error"
+        );
+        setRetryKey((k) => k + 1);
+        return;
+      }
+
+      if (response.status === 502 || response.status === 503) {
+        addToast(
+          data?.detail ||
+            "Could not confirm payment with Razorpay right now. Please retry.",
+          "error"
+        );
+        return;
+      }
+
+      addToast(
+        data?.detail || "Payment verification failed. Please try again.",
+        "error"
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        redirectToLoginOnUnauthorized();
+        return;
+      }
+
+      addToast(getErrorMessage(err), "error");
+    } finally {
+      setRegisteringEventId(null);
+      setPaymentStage(null);
+    }
+  }
+
+  async function handlePaidRegistration(event) {
+    setRegisteringEventId(event.id);
+    setPaymentStage("order");
+
+    try {
+      const response = await apiFetch(CREATE_ORDER_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: event.id }),
+      });
+      await throwIfNotOk(response);
+
+      const orderData = await response.json();
+
+      if (!orderData.reused) {
+        setEvents((prev) =>
+          prev.map((e) =>
+            e.id === event.id
+              ? {
+                  ...e,
+                  active_hold_count: (e.active_hold_count || 0) + 1,
+                  spots_left: Math.max(0, (e.spots_left ?? e.capacity) - 1),
+                }
+              : e
+          )
+        );
+      }
+
+      await loadRazorpayScript();
+
+      const options = {
+        key: orderData.key_id,
+        amount: orderData.amount,
+        currency: orderData.currency || "INR",
+        name: "EventHub",
+        description: event.title,
+        order_id: orderData.order_id,
+        theme: { color: "#1d3b31" },
+        handler: (paymentResponse) => {
+          verifyRazorpayPayment(event, paymentResponse);
+        },
+        modal: {
+          ondismiss: () => {
+            setRegisteringEventId(null);
+            setPaymentStage(null);
+            addToast(
+              "Checkout closed. Your seat hold remains active briefly if you want to retry.",
+              "error"
+            );
+          },
+        },
+      };
+
+      const razorpayInstance = new window.Razorpay(options);
+      razorpayInstance.on("payment.failed", (failure) => {
+        const description = failure?.error?.description;
+        addToast(
+          description
+            ? `Payment failed: ${description}`
+            : "Payment failed. Please try again.",
+          "error"
+        );
+      });
+      razorpayInstance.open();
+    } catch (err) {
+      setRegisteringEventId(null);
+      setPaymentStage(null);
+
+      if (err instanceof ApiError && err.status === 401) {
+        redirectToLoginOnUnauthorized();
+        return;
+      }
+
+      addToast(getErrorMessage(err), "error");
+    }
+  }
+
+  async function handleRegister(event) {
+    if (isPaidEvent(event)) {
+      await handlePaidRegistration(event);
+      return;
+    }
+
+    setRegisteringEventId(event.id);
+    setPaymentStage(null);
 
     try {
       const response = await apiFetch(REGISTER_URL, {
@@ -666,14 +848,18 @@ function Events() {
                             disabled={past || isSoldOut || isRegistering}
                           >
                             {isRegistering
-                              ? "Registering..."
+                              ? paymentStage === "order"
+                                ? "Starting payment..."
+                                : paymentStage === "verifying"
+                                  ? "Verifying..."
+                                  : "Registering..."
                               : isCelebrated
                                 ? "Registered"
                                 : past
                                   ? "Ended"
                                   : isSoldOut
                                     ? "Sold Out"
-                                    : "Register"}
+                                    : isPaidEvent(event) ? "Pay & Register" : "Register"}
                           </button>
                         </div>
                       </div>
@@ -823,14 +1009,18 @@ function Events() {
                     disabled={past || isSoldOut || isRegistering}
                   >
                     {isRegistering
-                      ? "Registering..."
+                      ? paymentStage === "order"
+                                ? "Starting payment..."
+                                : paymentStage === "verifying"
+                                  ? "Verifying..."
+                                  : "Registering..."
                       : isCelebrated
                         ? "Registered"
                         : past
                           ? "Ended"
                           : isSoldOut
                             ? "Sold Out"
-                            : "Register"}
+                            : isPaidEvent(ev) ? "Pay & Register" : "Register"}
                   </button>
                 </div>
               </div>
