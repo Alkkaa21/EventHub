@@ -300,10 +300,14 @@ function MyRegistrations() {
 
                     <div className="event-card-footer">
                       <span className="registration-footer-text">
-                        {isStarted ? "Event completed" : "Seat confirmed"}
+                        {isStarted
+                          ? "Event completed"
+                          : registration.is_paid
+                          ? "Paid · Non-refundable"
+                          : "Seat confirmed"}
                       </span>
 
-                      {!isStarted && (
+                      {!isStarted && !registration.is_paid && (
                         <button
                           type="button"
                           className="cancel-button"
