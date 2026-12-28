@@ -354,6 +354,21 @@ function MyEvents() {
                         <button
                           type="button"
                           className="edit-event-btn"
+                          onClick={() => navigate(`/check-in/${event.id}`)}
+                          disabled={isDeleting}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <rect x="3" y="3" width="7" height="7" />
+                            <rect x="14" y="3" width="7" height="7" />
+                            <rect x="3" y="14" width="7" height="7" />
+                            <path d="M14 14h3v3h-3zM18 18h3v3h-3z" />
+                          </svg>
+                          Scan
+                        </button>
+
+                        <button
+                          type="button"
+                          className="edit-event-btn"
                           onClick={() =>
                             navigate(`/edit-event/${event.id}`, { state: { event } })
                           }

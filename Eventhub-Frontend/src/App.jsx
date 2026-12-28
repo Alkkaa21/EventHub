@@ -6,8 +6,10 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Events from "./pages/Events";
 import MyRegistrations from "./pages/MyRegistrations";
+import MyTickets from "./pages/MyTickets";
 import MyEvents from "./pages/MyEvents";
 import CreateEvent from "./pages/CreateEvent";
+import Scanner from "./pages/Scanner";
 
 function App() {
   return (
@@ -35,6 +37,15 @@ function App() {
         />
 
         <Route
+          path="/my-tickets"
+          element={
+            <ProtectedRoute>
+              <MyTickets />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
           path="/my-events"
           element={
             <ProtectedRoute>
@@ -57,6 +68,24 @@ function App() {
           element={
             <ProtectedRoute>
               <CreateEvent />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/check-in"
+          element={
+            <ProtectedRoute>
+              <Scanner />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/check-in/:eventId"
+          element={
+            <ProtectedRoute>
+              <Scanner />
             </ProtectedRoute>
           }
         />
