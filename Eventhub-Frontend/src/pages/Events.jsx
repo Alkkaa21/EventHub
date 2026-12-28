@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { API_BASE, apiFetch, clearAuthTokens } from "../api";
-import { loadRazorpayScript } from "../razorpay";
 import {
   throwIfNotOk,
   getErrorMessage,
@@ -13,12 +12,6 @@ import {
 
 const EVENTS_URL = `${API_BASE}/events/`;
 const REGISTER_URL = `${API_BASE}/events/register/`;
-const CREATE_ORDER_URL = `${API_BASE}/events/payments/create-order/`;
-const VERIFY_PAYMENT_URL = `${API_BASE}/events/payments/verify/`;
-
-function isPaidEvent(event) {
-  return Number(event.price) > 0;
-}
 
 // Format the event date, for example: 11 Dec 2027
 function formatDate(dateString) {
@@ -110,7 +103,6 @@ function Events() {
   const [errorStatus, setErrorStatus] = useState(null);
   const [toasts, setToasts] = useState([]);
   const [registeringEventId, setRegisteringEventId] = useState(null);
-  const [paymentStage, setPaymentStage] = useState(null);
   const [justRegisteredId, setJustRegisteredId] = useState(null);
 
   // URL query parameters are the source of truth for filters, sorting, and page
@@ -309,182 +301,8 @@ function Events() {
   const endItem =
     events.length > 0 ? startItem + events.length - 1 : 0;
 
-  function redirectToLoginOnUnauthorized() {
-    setSessionExpiredNotice();
-    clearAuthTokens();
-    navigate("/");
-  }
-
-  async function verifyRazorpayPayment(event, paymentResponse) {
-    setRegisteringEventId(event.id);
-    setPaymentStage("verifying");
-
-    try {
-      const response = await apiFetch(VERIFY_PAYMENT_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          razorpay_order_id: paymentResponse.razorpay_order_id,
-          razorpay_payment_id: paymentResponse.razorpay_payment_id,
-          razorpay_signature: paymentResponse.razorpay_signature,
-        }),
-      });
-
-      if (response.status === 401) {
-        redirectToLoginOnUnauthorized();
-        return;
-      }
-
-      let data = null;
-      try {
-        data = await response.json();
-      } catch {
-        data = null;
-      }
-
-      if (response.ok) {
-        addToast(
-          data?.already_verified
-            ? `Payment already verified for "${event.title}".`
-            : `Payment verified! You are now registered for "${event.title}"!`,
-          "success"
-        );
-        setJustRegisteredId(event.id);
-        setTimeout(() => setJustRegisteredId(null), 2500);
-        setRetryKey((k) => k + 1);
-        return;
-      }
-
-      if (response.status === 409 && data?.status === "authorized") {
-        addToast(
-          data.detail ||
-            "Payment is authorized but not yet captured. Please retry shortly.",
-          "error"
-        );
-        return;
-      }
-
-      if (response.status === 409 && data?.status === "needs_review") {
-        addToast(
-          data.detail ||
-            "Payment was captured after the seat hold expired and recorded for manual review.",
-          "error"
-        );
-        setRetryKey((k) => k + 1);
-        return;
-      }
-
-      if (response.status === 502 || response.status === 503) {
-        addToast(
-          data?.detail ||
-            "Could not confirm payment with Razorpay right now. Please retry.",
-          "error"
-        );
-        return;
-      }
-
-      addToast(
-        data?.detail || "Payment verification failed. Please try again.",
-        "error"
-      );
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        redirectToLoginOnUnauthorized();
-        return;
-      }
-
-      addToast(getErrorMessage(err), "error");
-    } finally {
-      setRegisteringEventId(null);
-      setPaymentStage(null);
-    }
-  }
-
-  async function handlePaidRegistration(event) {
-    setRegisteringEventId(event.id);
-    setPaymentStage("order");
-
-    try {
-      const response = await apiFetch(CREATE_ORDER_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ event: event.id }),
-      });
-      await throwIfNotOk(response);
-
-      const orderData = await response.json();
-
-      if (!orderData.reused) {
-        setEvents((prev) =>
-          prev.map((e) =>
-            e.id === event.id
-              ? {
-                  ...e,
-                  active_hold_count: (e.active_hold_count || 0) + 1,
-                  spots_left: Math.max(0, (e.spots_left ?? e.capacity) - 1),
-                }
-              : e
-          )
-        );
-      }
-
-      await loadRazorpayScript();
-
-      const options = {
-        key: orderData.key_id,
-        amount: orderData.amount,
-        currency: orderData.currency || "INR",
-        name: "EventHub",
-        description: event.title,
-        order_id: orderData.order_id,
-        theme: { color: "#1d3b31" },
-        handler: (paymentResponse) => {
-          verifyRazorpayPayment(event, paymentResponse);
-        },
-        modal: {
-          ondismiss: () => {
-            setRegisteringEventId(null);
-            setPaymentStage(null);
-            addToast(
-              "Checkout closed. Your seat hold remains active briefly if you want to retry.",
-              "error"
-            );
-          },
-        },
-      };
-
-      const razorpayInstance = new window.Razorpay(options);
-      razorpayInstance.on("payment.failed", (failure) => {
-        const description = failure?.error?.description;
-        addToast(
-          description
-            ? `Payment failed: ${description}`
-            : "Payment failed. Please try again.",
-          "error"
-        );
-      });
-      razorpayInstance.open();
-    } catch (err) {
-      setRegisteringEventId(null);
-      setPaymentStage(null);
-
-      if (err instanceof ApiError && err.status === 401) {
-        redirectToLoginOnUnauthorized();
-        return;
-      }
-
-      addToast(getErrorMessage(err), "error");
-    }
-  }
-
   async function handleRegister(event) {
-    if (isPaidEvent(event)) {
-      await handlePaidRegistration(event);
-      return;
-    }
-
     setRegisteringEventId(event.id);
-    setPaymentStage(null);
 
     try {
       const response = await apiFetch(REGISTER_URL, {
@@ -512,7 +330,9 @@ function Events() {
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        redirectToLoginOnUnauthorized();
+        setSessionExpiredNotice();
+        clearAuthTokens();
+        navigate("/");
         return;
       }
 
@@ -791,17 +611,12 @@ function Events() {
               const isCelebrated = justRegisteredId === event.id;
               const capacity = event.capacity || 1;
               const registeredCount = event.registered_count || 0;
-              const activeHoldCount = event.active_hold_count || 0;
-              const isPaid = isPaidEvent(event);
               const spotsLeft =
                 event.spots_left !== undefined
                   ? event.spots_left
-                  : Math.max(0, capacity - registeredCount - activeHoldCount);
+                  : Math.max(0, capacity - registeredCount);
               const isSoldOut = spotsLeft <= 0;
-              const fillRatio = Math.min(
-                1,
-                (registeredCount + activeHoldCount) / capacity
-              );
+              const fillRatio = Math.min(1, registeredCount / capacity);
               const isAlmostFull = !past && !isSoldOut && spotsLeft / capacity <= 0.2;
               const countdownText = !past ? getCountdownText(event) : null;
               const coverImage = event.image || event.cover_image;
@@ -896,8 +711,7 @@ function Events() {
                           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
                         </span>
                         <span>
-                          {registeredCount} / {capacity} registered
-                          {activeHoldCount > 0 ? ` · ${activeHoldCount} held` : ""} ·{" "}
+                          {registeredCount} / {capacity} registered ·{" "}
                           {isSoldOut ? "Sold Out" : `${spotsLeft} spots left`}
                         </span>
                       </p>
@@ -944,11 +758,7 @@ function Events() {
                           {isRegistering ? (
                             <span className="btn-loading-content">
                               <span className="btn-spinner" aria-hidden="true"></span>
-                              {paymentStage === "order"
-                                ? "Starting Payment..."
-                                : paymentStage === "verifying"
-                                ? "Verifying..."
-                                : "Registering..."}
+                              Registering...
                             </span>
                           ) : isCelebrated ? (
                             <span className="btn-success-content">
@@ -959,8 +769,6 @@ function Events() {
                             "Ended"
                           ) : isSoldOut ? (
                             "Sold Out"
-                          ) : isPaid ? (
-                            "Pay & Register"
                           ) : (
                             "Register"
                           )}
