@@ -11,9 +11,14 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
-from .models import Event, Registration
+from .models import Event, Registration, Ticket
 from .permissions import IsEventCreator
-from .serializers import EventSerializer, RegistrationSerializer
+from .serializers import (
+    EventSerializer,
+    RegistrationSerializer,
+    TicketCheckInSerializer,
+    TicketSerializer,
+)
 
 
 class EventDetailUpdateView(APIView):
@@ -299,5 +304,115 @@ class CancelRegistrationView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+            now = timezone.now()
+            Ticket.objects.filter(
+                registration=registration,
+                status=Ticket.Status.VALID,
+            ).update(
+                status=Ticket.Status.CANCELLED,
+                cancelled_at=now,
+                registration=None,
+            )
+
             registration.delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MyTicketsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        tickets = (
+            Ticket.objects.filter(user=request.user)
+            .select_related("event", "registration")
+            .order_by("event__date", "event__time", "id")
+        )
+        serializer = TicketSerializer(tickets, many=True)
+        return Response(serializer.data)
+
+
+class TicketCheckInView(APIView):
+    permission_classes = [IsAuthenticated, IsEventCreator]
+
+    def post(self, request):
+        serializer = TicketCheckInSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        token = serializer.validated_data["token"]
+        expected_event_id = serializer.validated_data.get("event")
+
+        with transaction.atomic():
+            try:
+                ticket = (
+                    Ticket.objects.select_related("event", "user")
+                    .select_for_update(of=("self",))
+                    .get(token=token)
+                )
+            except Ticket.DoesNotExist:
+                return Response(
+                    {
+                        "status": "invalid_ticket",
+                        "detail": "Invalid ticket. No ticket found for this QR code.",
+                    },
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            self.check_object_permissions(request, ticket.event)
+
+            if expected_event_id is not None and ticket.event_id != expected_event_id:
+                return Response(
+                    {
+                        "status": "wrong_event",
+                        "detail": "This ticket does not belong to the selected event.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if ticket.status != Ticket.Status.VALID:
+                return Response(
+                    {
+                        "status": "invalid_ticket",
+                        "detail": "This ticket has been cancelled and is no longer valid.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if ticket.checked_in_at is not None:
+                return Response(
+                    {
+                        "status": "already_checked_in",
+                        "detail": "This ticket has already been checked in.",
+                        "checked_in_at": ticket.checked_in_at,
+                        "ticket": {
+                            "id": ticket.id,
+                            "event_id": ticket.event_id,
+                            "event_title": ticket.event.title,
+                            "attendee_username": ticket.user.username,
+                            "checked_in_at": ticket.checked_in_at,
+                        },
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            ticket.checked_in_at = timezone.now()
+            ticket.checked_in_by = request.user
+            ticket.save(update_fields=["checked_in_at", "checked_in_by"])
+
+            return Response(
+                {
+                    "status": "checked_in",
+                    "detail": "Check-in successful.",
+                    "checked_in_at": ticket.checked_in_at,
+                    "ticket": {
+                        "id": ticket.id,
+                        "event_id": ticket.event_id,
+                        "event_title": ticket.event.title,
+                        "event_date": ticket.event.date,
+                        "event_time": ticket.event.time,
+                        "event_venue": ticket.event.venue,
+                        "attendee_username": ticket.user.username,
+                        "checked_in_at": ticket.checked_in_at,
+                    },
+                },
+                status=status.HTTP_200_OK,
+            )

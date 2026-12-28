@@ -21,7 +21,9 @@ function Navbar({ minimal = false }) {
   const navItems = [
     { label: "Discover", path: "/events" },
     { label: "My Events", path: "/my-events" },
+    { label: "Check-In", path: "/check-in" },
     { label: "My Registrations", path: "/my-registrations" },
+    { label: "My Tickets", path: "/my-tickets" },
   ];
 
   return (
@@ -72,7 +74,13 @@ function Navbar({ minimal = false }) {
                   <button
                     key={item.path}
                     type="button"
-                    className={`navbar-link ${location.pathname === item.path ? "is-active" : ""}`}
+                    className={`navbar-link ${
+                      location.pathname === item.path ||
+                      (item.path === "/check-in" &&
+                        location.pathname.startsWith("/check-in"))
+                        ? "is-active"
+                        : ""
+                    }`}
                     onClick={() => goTo(item.path)}
                   >
                     {item.label}

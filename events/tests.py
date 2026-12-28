@@ -994,3 +994,495 @@ class EventPaginationAPITests(APITestCase):
 
 
 
+
+
+import base64
+import importlib
+from urllib.parse import unquote
+
+from django.apps import apps
+from django.db import IntegrityError, connection as db_connection
+
+from events.models import Ticket
+
+
+class TicketAPITests(APITestCase):
+    MY_TICKETS_URL = "/events/my-tickets/"
+    REGISTER_URL = "/events/register/"
+
+    def setUp(self):
+        self.user1 = User.objects.create_user(
+            username="ticket_user1",
+            email="ticket_user1@example.com",
+            password="password123",
+        )
+        self.user2 = User.objects.create_user(
+            username="ticket_user2",
+            email="ticket_user2@example.com",
+            password="password123",
+        )
+        tomorrow = timezone.now().date() + timedelta(days=2)
+        self.event = Event.objects.create(
+            creator=self.user1,
+            title="QR Ticket Event",
+            description="Event with QR tickets",
+            date=tomorrow,
+            time=time(14, 0),
+            venue="Grand Hall",
+            capacity=10,
+            price=0.00,
+        )
+
+    def _decode_qr_svg(self, data_uri):
+        self.assertTrue(data_uri.startswith("data:image/svg+xml"))
+        if ";base64," in data_uri:
+            encoded = data_uri.split(";base64,", 1)[1]
+            return base64.b64decode(encoded).decode("utf-8")
+        return unquote(data_uri.split(",", 1)[1])
+
+    def test_register_creates_ticket_with_unique_token_in_same_transaction(self):
+        self.client.force_authenticate(user=self.user1)
+        response = self.client.post(
+            self.REGISTER_URL,
+            {"event": self.event.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        registration = Registration.objects.get(user=self.user1, event=self.event)
+        ticket = Ticket.objects.get(registration=registration)
+        self.assertEqual(ticket.user, self.user1)
+        self.assertEqual(ticket.event, self.event)
+        self.assertEqual(ticket.status, Ticket.Status.VALID)
+        self.assertGreaterEqual(len(ticket.token), 32)
+        self.assertIsNone(ticket.cancelled_at)
+
+    def test_data_migration_backfills_existing_registrations_without_duplicates(self):
+        reg = Registration.objects.create(user=self.user1, event=self.event)
+        self.assertFalse(Ticket.objects.filter(registration=reg).exists())
+
+        migration_module = importlib.import_module(
+            "events.migrations.0007_backfill_tickets"
+        )
+        backfill = migration_module.backfill_tickets_for_existing_registrations
+
+        # Run once to backfill, then again to verify idempotency.
+        backfill(apps, None)
+        backfill(apps, None)
+
+        tickets = Ticket.objects.filter(registration=reg)
+        self.assertEqual(tickets.count(), 1)
+        ticket = tickets.first()
+        self.assertEqual(ticket.user_id, self.user1.id)
+        self.assertEqual(ticket.event_id, self.event.id)
+        self.assertEqual(ticket.status, Ticket.Status.VALID)
+        self.assertGreaterEqual(len(ticket.token), 32)
+
+    def test_prevent_duplicate_tickets_at_db_and_api_levels(self):
+        reg = Registration.objects.create(user=self.user1, event=self.event)
+        Ticket.objects.create(registration=reg, user=self.user1, event=self.event)
+
+        # Duplicate valid ticket for same user + event must fail
+        with self.assertRaises(IntegrityError):
+            with db_connection.cursor():
+                from django.db import transaction
+
+                with transaction.atomic():
+                    Ticket.objects.create(
+                        registration=None,
+                        user=self.user1,
+                        event=self.event,
+                        status=Ticket.Status.VALID,
+                    )
+
+        # Duplicate registration via API must also fail without adding a second ticket
+        self.client.force_authenticate(user=self.user1)
+        res = self.client.post(
+            self.REGISTER_URL,
+            {"event": self.event.id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            Ticket.objects.filter(user=self.user1, event=self.event).count(), 1
+        )
+
+    def test_my_tickets_requires_authentication(self):
+        response = self.client.get(self.MY_TICKETS_URL)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_my_tickets_returns_only_logged_in_users_tickets(self):
+        reg1 = Registration.objects.create(user=self.user1, event=self.event)
+        ticket1 = Ticket.objects.create(
+            registration=reg1, user=self.user1, event=self.event
+        )
+        reg2 = Registration.objects.create(user=self.user2, event=self.event)
+        ticket2 = Ticket.objects.create(
+            registration=reg2, user=self.user2, event=self.event
+        )
+
+        self.client.force_authenticate(user=self.user1)
+        response = self.client.get(self.MY_TICKETS_URL)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        item = response.data[0]
+        self.assertEqual(item["id"], ticket1.id)
+        self.assertEqual(item["token"], ticket1.token)
+        self.assertNotEqual(item["token"], ticket2.token)
+        self.assertTrue(item["is_valid"])
+        self.assertEqual(item["event_title"], self.event.title)
+        self.assertEqual(item["event_venue"], self.event.venue)
+        self.assertIsNotNone(item["qr_code"])
+
+    def test_qr_code_encodes_only_token_with_no_personal_data(self):
+        import segno
+        from events.serializers import generate_ticket_qr_data_uri
+
+        reg = Registration.objects.create(user=self.user1, event=self.event)
+        ticket = Ticket.objects.create(
+            registration=reg, user=self.user1, event=self.event
+        )
+
+        # Verify QR generator encodes the exact opaque token and nothing else
+        expected_svg = segno.make(ticket.token, error="m").svg_data_uri(
+            scale=6, border=4, dark="#000000", light="#FFFFFF"
+        )
+        actual_uri = generate_ticket_qr_data_uri(ticket.token)
+        self.assertEqual(actual_uri, expected_svg)
+
+        self.client.force_authenticate(user=self.user1)
+        response = self.client.get(self.MY_TICKETS_URL)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        item = response.data[0]
+        self.assertEqual(item["qr_code"], expected_svg)
+
+        # Ensure no personal data appears in the serialized ticket or SVG markup
+        svg_text = self._decode_qr_svg(item["qr_code"])
+        for sensitive in [self.user1.username, self.user1.email]:
+            self.assertNotIn(sensitive, svg_text)
+            self.assertNotIn(sensitive, str(item))
+
+    def test_cancel_registration_invalidates_ticket_and_allows_reregister(self):
+        self.client.force_authenticate(user=self.user1)
+        reg_res = self.client.post(
+            self.REGISTER_URL,
+            {"event": self.event.id},
+            format="json",
+        )
+        self.assertEqual(reg_res.status_code, status.HTTP_201_CREATED)
+        reg_id = reg_res.data["id"]
+        old_ticket = Ticket.objects.get(registration_id=reg_id)
+
+        cancel_res = self.client.delete(f"/events/registrations/{reg_id}/")
+        self.assertEqual(cancel_res.status_code, status.HTTP_204_NO_CONTENT)
+
+        old_ticket.refresh_from_db()
+        self.assertEqual(old_ticket.status, Ticket.Status.CANCELLED)
+        self.assertIsNone(old_ticket.registration_id)
+        self.assertIsNotNone(old_ticket.cancelled_at)
+
+        # Cancelled ticket in My Tickets reports invalid and omits QR code
+        list_res = self.client.get(self.MY_TICKETS_URL)
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(list_res.data), 1)
+        self.assertFalse(list_res.data[0]["is_valid"])
+        self.assertEqual(list_res.data[0]["status"], Ticket.Status.CANCELLED)
+        self.assertIsNone(list_res.data[0]["qr_code"])
+
+        # Re-registering issues a brand-new valid ticket with a different token
+        rereg_res = self.client.post(
+            self.REGISTER_URL,
+            {"event": self.event.id},
+            format="json",
+        )
+        self.assertEqual(rereg_res.status_code, status.HTTP_201_CREATED)
+        new_ticket = Ticket.objects.get(registration_id=rereg_res.data["id"])
+        self.assertEqual(new_ticket.status, Ticket.Status.VALID)
+        self.assertNotEqual(new_ticket.token, old_ticket.token)
+
+    def test_my_tickets_constant_query_count_no_n_plus_one(self):
+        tomorrow = timezone.now().date() + timedelta(days=5)
+        reg1 = Registration.objects.create(user=self.user1, event=self.event)
+        Ticket.objects.create(registration=reg1, user=self.user1, event=self.event)
+
+        self.client.force_authenticate(user=self.user1)
+        with self.assertNumQueries(1):
+            res1 = self.client.get(self.MY_TICKETS_URL)
+            self.assertEqual(res1.status_code, status.HTTP_200_OK)
+            self.assertEqual(len(res1.data), 1)
+
+        for i in range(8):
+            ev = Event.objects.create(
+                creator=self.user1,
+                title=f"Scale Event {i}",
+                description="desc",
+                date=tomorrow,
+                time=time(10, 0),
+                venue="Hall",
+                capacity=10,
+                price=0.00,
+            )
+            reg = Registration.objects.create(user=self.user1, event=ev)
+            Ticket.objects.create(registration=reg, user=self.user1, event=ev)
+
+        with self.assertNumQueries(1):
+            res2 = self.client.get(self.MY_TICKETS_URL)
+            self.assertEqual(res2.status_code, status.HTTP_200_OK)
+            self.assertEqual(len(res2.data), 9)
+
+
+class TicketCheckInAPITests(APITestCase):
+    CHECK_IN_URL = "/events/tickets/check-in/"
+
+    def setUp(self):
+        self.organizer = User.objects.create_user(
+            username="event_organizer",
+            email="organizer@example.com",
+            password="password123",
+        )
+        self.other_organizer = User.objects.create_user(
+            username="other_organizer",
+            email="other@example.com",
+            password="password123",
+        )
+        self.attendee = User.objects.create_user(
+            username="event_attendee",
+            email="attendee@example.com",
+            password="password123",
+        )
+        tomorrow = timezone.now().date() + timedelta(days=2)
+        self.event = Event.objects.create(
+            creator=self.organizer,
+            title="Tech Summit",
+            description="Main conference",
+            date=tomorrow,
+            time=time(10, 0),
+            venue="Auditorium A",
+            capacity=50,
+            price=0.00,
+        )
+        self.second_event = Event.objects.create(
+            creator=self.organizer,
+            title="Design Workshop",
+            description="Afternoon session",
+            date=tomorrow,
+            time=time(15, 0),
+            venue="Room B",
+            capacity=20,
+            price=0.00,
+        )
+        self.registration = Registration.objects.create(
+            user=self.attendee,
+            event=self.event,
+        )
+        self.ticket = Ticket.objects.create(
+            registration=self.registration,
+            user=self.attendee,
+            event=self.event,
+        )
+
+    def test_check_in_unauthenticated_returns_401(self):
+        response = self.client.post(
+            self.CHECK_IN_URL,
+            {"token": self.ticket.token},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.ticket.refresh_from_db()
+        self.assertIsNone(self.ticket.checked_in_at)
+
+    def test_check_in_valid_ticket_succeeds(self):
+        self.client.force_authenticate(user=self.organizer)
+        response = self.client.post(
+            self.CHECK_IN_URL,
+            {"token": self.ticket.token},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], "checked_in")
+        self.assertEqual(response.data["ticket"]["id"], self.ticket.id)
+        self.assertEqual(response.data["ticket"]["event_id"], self.event.id)
+        self.assertEqual(response.data["ticket"]["event_title"], self.event.title)
+        self.assertEqual(
+            response.data["ticket"]["attendee_username"], self.attendee.username
+        )
+        self.assertIsNotNone(response.data["checked_in_at"])
+
+        self.ticket.refresh_from_db()
+        self.assertIsNotNone(self.ticket.checked_in_at)
+        self.assertEqual(self.ticket.checked_in_by, self.organizer)
+
+    def test_check_in_invalid_token_returns_404(self):
+        self.client.force_authenticate(user=self.organizer)
+        response = self.client.post(
+            self.CHECK_IN_URL,
+            {"token": "nonexistent-invalid-token-12345"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(response.data["status"], "invalid_ticket")
+
+    def test_check_in_blank_token_returns_400(self):
+        self.client.force_authenticate(user=self.organizer)
+        response = self.client.post(
+            self.CHECK_IN_URL,
+            {"token": "   "},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_check_in_cancelled_ticket_returns_400(self):
+        self.ticket.status = Ticket.Status.CANCELLED
+        self.ticket.cancelled_at = timezone.now()
+        self.ticket.registration = None
+        self.ticket.save()
+
+        self.client.force_authenticate(user=self.organizer)
+        response = self.client.post(
+            self.CHECK_IN_URL,
+            {"token": self.ticket.token},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["status"], "invalid_ticket")
+        self.ticket.refresh_from_db()
+        self.assertIsNone(self.ticket.checked_in_at)
+
+    def test_check_in_wrong_organizer_returns_403(self):
+        self.client.force_authenticate(user=self.other_organizer)
+        response = self.client.post(
+            self.CHECK_IN_URL,
+            {"token": self.ticket.token},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.ticket.refresh_from_db()
+        self.assertIsNone(self.ticket.checked_in_at)
+        self.assertIsNone(self.ticket.checked_in_by)
+
+    def test_check_in_attendee_cannot_check_in_own_ticket(self):
+        self.client.force_authenticate(user=self.attendee)
+        response = self.client.post(
+            self.CHECK_IN_URL,
+            {"token": self.ticket.token},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.ticket.refresh_from_db()
+        self.assertIsNone(self.ticket.checked_in_at)
+
+    def test_check_in_ticket_for_wrong_event_returns_400(self):
+        self.client.force_authenticate(user=self.organizer)
+        response = self.client.post(
+            self.CHECK_IN_URL,
+            {"token": self.ticket.token, "event": self.second_event.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["status"], "wrong_event")
+        self.ticket.refresh_from_db()
+        self.assertIsNone(self.ticket.checked_in_at)
+
+    def test_check_in_repeated_scan_returns_409(self):
+        self.client.force_authenticate(user=self.organizer)
+        first = self.client.post(
+            self.CHECK_IN_URL,
+            {"token": self.ticket.token},
+            format="json",
+        )
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.ticket.refresh_from_db()
+        first_checked_in_at = self.ticket.checked_in_at
+
+        second = self.client.post(
+            self.CHECK_IN_URL,
+            {"token": self.ticket.token},
+            format="json",
+        )
+        self.assertEqual(second.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(second.data["status"], "already_checked_in")
+        self.ticket.refresh_from_db()
+        self.assertEqual(self.ticket.checked_in_at, first_checked_in_at)
+
+
+class TicketCheckInConcurrencyTests(APITransactionTestCase):
+    CHECK_IN_URL = "/events/tickets/check-in/"
+
+    def setUp(self):
+        self.organizer = User.objects.create_user(
+            username="concurrent_org", password="password123"
+        )
+        self.attendee = User.objects.create_user(
+            username="concurrent_att", password="password123"
+        )
+        tomorrow = timezone.now().date() + timedelta(days=2)
+        self.event = Event.objects.create(
+            creator=self.organizer,
+            title="Concurrent Check-In Event",
+            description="Atomic check-in test",
+            date=tomorrow,
+            time=time(11, 0),
+            venue="Main Hall",
+            capacity=100,
+            price=0.00,
+        )
+        self.registration = Registration.objects.create(
+            user=self.attendee,
+            event=self.event,
+        )
+        self.ticket = Ticket.objects.create(
+            registration=self.registration,
+            user=self.attendee,
+            event=self.event,
+        )
+
+    def test_concurrent_check_in_allows_only_one_success(self):
+        """
+        Ten threads scan the same ticket concurrently.
+        Exactly one must succeed with 200 OK, and all 9 others must receive
+        409 Conflict ('already_checked_in').
+        """
+        thread_count = 10
+        results = []
+        results_lock = threading.Lock()
+        barrier = threading.Barrier(thread_count)
+
+        def scan_ticket():
+            try:
+                from rest_framework.test import APIClient
+
+                client = APIClient()
+                client.force_authenticate(user=self.organizer)
+                barrier.wait(timeout=10)
+
+                response = client.post(
+                    self.CHECK_IN_URL,
+                    {"token": self.ticket.token},
+                    format="json",
+                )
+                with results_lock:
+                    results.append((response.status_code, response.data.get("status")))
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=scan_ticket) for _ in range(thread_count)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        status_codes = [r[0] for r in results]
+        self.assertEqual(len(results), thread_count)
+        self.assertEqual(
+            status_codes.count(status.HTTP_200_OK),
+            1,
+            f"Expected 1 success, got {status_codes}",
+        )
+        self.assertEqual(
+            status_codes.count(status.HTTP_409_CONFLICT),
+            thread_count - 1,
+            f"Expected {thread_count - 1} conflicts, got {status_codes}",
+        )
+        self.ticket.refresh_from_db()
+        self.assertIsNotNone(self.ticket.checked_in_at)
+        self.assertEqual(self.ticket.checked_in_by, self.organizer)

@@ -1,10 +1,17 @@
 from datetime import datetime
 
+import segno
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import serializers
 
-from .models import Event, Registration
+from .models import Event, Registration, Ticket
+
+
+def generate_ticket_qr_data_uri(token):
+    """Generate an SVG QR data URI encoding only the opaque ticket token."""
+    qr = segno.make(token, error="m")
+    return qr.svg_data_uri(scale=6, border=4, dark="#000000", light="#FFFFFF")
 
 
 class EventSerializer(serializers.ModelSerializer):
@@ -43,7 +50,9 @@ class EventSerializer(serializers.ModelSerializer):
             # Capacity validation
             if "capacity" in attrs:
                 new_capacity = attrs["capacity"]
-                current_registration_count = Registration.objects.filter(event=instance).count()
+                current_registration_count = Registration.objects.filter(
+                    event=instance
+                ).count()
                 if new_capacity < current_registration_count:
                     raise serializers.ValidationError(
                         {
@@ -130,8 +139,66 @@ class RegistrationSerializer(serializers.ModelSerializer):
                         {"non_field_errors": ["You are already registered for this event."]}
                     )
 
-                return Registration.objects.create(user=user, event=event)
+                registration = Registration.objects.create(user=user, event=event)
+                # Create the ticket atomically in the same transaction
+                Ticket.objects.create(
+                    registration=registration,
+                    user=user,
+                    event=event,
+                )
+                return registration
         except IntegrityError:
             raise serializers.ValidationError(
                 {"non_field_errors": ["You are already registered for this event."]}
             )
+
+
+class TicketSerializer(serializers.ModelSerializer):
+    event_title = serializers.CharField(source="event.title", read_only=True)
+    event_date = serializers.DateField(source="event.date", read_only=True)
+    event_time = serializers.TimeField(source="event.time", read_only=True)
+    event_venue = serializers.CharField(source="event.venue", read_only=True)
+    is_valid = serializers.SerializerMethodField()
+    is_checked_in = serializers.SerializerMethodField()
+    qr_code = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Ticket
+        fields = [
+            "id",
+            "event",
+            "event_title",
+            "event_date",
+            "event_time",
+            "event_venue",
+            "token",
+            "status",
+            "is_valid",
+            "is_checked_in",
+            "qr_code",
+            "created_at",
+            "cancelled_at",
+            "checked_in_at",
+        ]
+        read_only_fields = fields
+
+    def get_is_valid(self, obj):
+        return obj.status == Ticket.Status.VALID
+
+    def get_is_checked_in(self, obj):
+        return obj.checked_in_at is not None
+
+    def get_qr_code(self, obj):
+        if obj.status != Ticket.Status.VALID:
+            return None
+        return generate_ticket_qr_data_uri(obj.token)
+
+
+class TicketCheckInSerializer(serializers.Serializer):
+    token = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        trim_whitespace=True,
+        max_length=64,
+    )
+    event = serializers.IntegerField(required=False, allow_null=True, min_value=1)
