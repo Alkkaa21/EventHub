@@ -10,6 +10,7 @@ import MyTickets from "./pages/MyTickets";
 import MyEvents from "./pages/MyEvents";
 import CreateEvent from "./pages/CreateEvent";
 import Scanner from "./pages/Scanner";
+import Dashboard from "./pages/Dashboard";
 
 function App() {
   return (
@@ -50,6 +51,15 @@ function App() {
           element={
             <ProtectedRoute>
               <MyEvents />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/dashboard"
+          element={
+            <ProtectedRoute>
+              <Dashboard />
             </ProtectedRoute>
           }
         />

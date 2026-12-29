@@ -20,6 +20,7 @@ function Navbar({ minimal = false }) {
 
   const navItems = [
     { label: "Discover", path: "/events" },
+    { label: "Dashboard", path: "/dashboard" },
     { label: "My Events", path: "/my-events" },
     { label: "Check-In", path: "/check-in" },
     { label: "My Registrations", path: "/my-registrations" },

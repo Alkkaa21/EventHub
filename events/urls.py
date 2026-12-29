@@ -8,6 +8,7 @@ from .views import (
     MyEventsView,
     MyRegistrationsView,
     MyTicketsView,
+    OrganizerDashboardView,
     RegisterForEventView,
     TicketCheckInView,
 )
@@ -16,6 +17,7 @@ urlpatterns = [
     path('', EventListView.as_view(), name='event-list'),
     path('create/', EventCreateView.as_view(), name='event-create'),
     path('my-events/', MyEventsView.as_view(), name='my-events'),
+    path('organizer/dashboard/', OrganizerDashboardView.as_view(), name='organizer-dashboard'),
     path('<int:id>/', EventDetailUpdateView.as_view(), name='event-detail-update'),
     path('register/', RegisterForEventView.as_view(), name='event-register'),
     path("registrations/<int:id>/", CancelRegistrationView.as_view(), name="cancel-registration"),

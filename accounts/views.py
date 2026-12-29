@@ -1,3 +1,5 @@
+import logging
+
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from rest_framework import status
@@ -8,13 +10,16 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from .serializers import LoginSerializer, RegisterSerializer
 
+logger = logging.getLogger("accounts.views")
+
 
 class RegisterView(APIView):
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
 
         if serializer.is_valid():
-            serializer.save()
+            user = serializer.save()
+            logger.info("User account created user_id=%s.", user.id)
             return Response(
                 {"message": "User created successfully"},
                 status=status.HTTP_201_CREATED,
@@ -48,12 +53,14 @@ class LoginView(APIView):
                     break
 
         if user is None:
+            logger.warning("Failed login attempt.")
             return Response(
                 {"error": "Invalid credentials"},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
         refresh = RefreshToken.for_user(user)
+        logger.info("User login succeeded user_id=%s.", user.id)
 
         return Response(
             {

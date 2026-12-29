@@ -43,6 +43,7 @@ class Registration(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     event = models.ForeignKey(Event, on_delete=models.CASCADE)
     registered_at = models.DateTimeField(auto_now_add=True)
+    confirmation_email_sent_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
