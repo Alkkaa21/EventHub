@@ -162,7 +162,7 @@ function Register() {
       );
 
       redirectTimerRef.current = setTimeout(() => {
-        navigate("/", { replace: true });
+        navigate("/login", { replace: true });
       }, 1100);
     } catch (err) {
       if (
@@ -184,214 +184,227 @@ function Register() {
   return (
     <div className="page-transition">
       <Navbar minimal />
-      <main className="login-page">
-        <section className="login-card">
-          <div className="login-brand">
-            <span className="login-brand-icon" aria-hidden="true">
-              E
-            </span>
-            <span>EventHub</span>
-          </div>
-
-          <h1>Create account</h1>
-          <p className="login-subtitle">
-            Join EventHub to discover experiences, register for events, and host
-            your own.
-          </p>
-
-          <form onSubmit={handleRegister} noValidate>
-            <div className="login-field">
-              <label htmlFor="full_name">Full name</label>
-              <input
-                id="full_name"
-                name="full_name"
-                type="text"
-                placeholder="Enter your full name"
-                value={formData.full_name}
-                onChange={handleChange}
-                className={fieldErrors.full_name ? "has-error" : ""}
-                aria-invalid={Boolean(fieldErrors.full_name)}
-                aria-describedby={
-                  fieldErrors.full_name ? "full_name-error" : undefined
-                }
-                autoComplete="name"
-                disabled={isDisabled}
-                required
-              />
-              {fieldErrors.full_name && (
-                <p id="full_name-error" className="field-error" role="alert">
-                  {fieldErrors.full_name}
-                </p>
-              )}
-            </div>
-
-            <div className="login-field">
-              <label htmlFor="username">Username</label>
-              <input
-                id="username"
-                name="username"
-                type="text"
-                placeholder="Choose a unique username"
-                value={formData.username}
-                onChange={handleChange}
-                className={fieldErrors.username ? "has-error" : ""}
-                aria-invalid={Boolean(fieldErrors.username)}
-                aria-describedby={
-                  fieldErrors.username ? "username-error" : undefined
-                }
-                autoComplete="username"
-                disabled={isDisabled}
-                required
-              />
-              {fieldErrors.username && (
-                <p id="username-error" className="field-error" role="alert">
-                  {fieldErrors.username}
-                </p>
-              )}
-            </div>
-
-            <div className="login-field">
-              <label htmlFor="email">Email address</label>
-              <input
-                id="email"
-                name="email"
-                type="email"
-                placeholder="you@example.com"
-                value={formData.email}
-                onChange={handleChange}
-                className={fieldErrors.email ? "has-error" : ""}
-                aria-invalid={Boolean(fieldErrors.email)}
-                aria-describedby={fieldErrors.email ? "email-error" : undefined}
-                autoComplete="email"
-                disabled={isDisabled}
-                required
-              />
-              {fieldErrors.email && (
-                <p id="email-error" className="field-error" role="alert">
-                  {fieldErrors.email}
-                </p>
-              )}
-            </div>
-
-            <div className="login-field">
-              <label htmlFor="password">Password</label>
-              <div className="password-input-wrap">
-                <input
-                  id="password"
-                  name="password"
-                  type={showPassword ? "text" : "password"}
-                  placeholder="Create a strong password"
-                  value={formData.password}
-                  onChange={handleChange}
-                  className={fieldErrors.password ? "has-error" : ""}
-                  aria-invalid={Boolean(fieldErrors.password)}
-                  aria-describedby={
-                    fieldErrors.password ? "password-error" : undefined
-                  }
-                  autoComplete="new-password"
-                  disabled={isDisabled}
-                  required
-                />
-                <button
-                  type="button"
-                  className="password-toggle-btn"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-pressed={showPassword}
-                  disabled={isDisabled}
-                >
-                  <EyeIcon visible={showPassword} />
-                </button>
-              </div>
-              {fieldErrors.password && (
-                <p id="password-error" className="field-error" role="alert">
-                  {fieldErrors.password}
-                </p>
-              )}
-            </div>
-
-            <div className="login-field">
-              <label htmlFor="confirm_password">Confirm password</label>
-              <div className="password-input-wrap">
-                <input
-                  id="confirm_password"
-                  name="confirm_password"
-                  type={showConfirmPassword ? "text" : "password"}
-                  placeholder="Re-enter your password"
-                  value={formData.confirm_password}
-                  onChange={handleChange}
-                  className={fieldErrors.confirm_password ? "has-error" : ""}
-                  aria-invalid={Boolean(fieldErrors.confirm_password)}
-                  aria-describedby={
-                    fieldErrors.confirm_password
-                      ? "confirm_password-error"
-                      : undefined
-                  }
-                  autoComplete="new-password"
-                  disabled={isDisabled}
-                  required
-                />
-                <button
-                  type="button"
-                  className="password-toggle-btn"
-                  onClick={() => setShowConfirmPassword((prev) => !prev)}
-                  aria-label={
-                    showConfirmPassword
-                      ? "Hide confirm password"
-                      : "Show confirm password"
-                  }
-                  aria-pressed={showConfirmPassword}
-                  disabled={isDisabled}
-                >
-                  <EyeIcon visible={showConfirmPassword} />
-                </button>
-              </div>
-              {fieldErrors.confirm_password && (
-                <p
-                  id="confirm_password-error"
-                  className="field-error"
-                  role="alert"
-                >
-                  {fieldErrors.confirm_password}
-                </p>
-              )}
-            </div>
-
-            {generalError && (
-              <p className="login-error" role="alert">
-                {generalError}
-              </p>
-            )}
-
-            {successMessage && (
-              <p className="create-event-success" role="status">
-                {successMessage}
-              </p>
-            )}
-
-            <button
-              className="login-submit"
-              type="submit"
-              disabled={isDisabled}
+      <main className="eh-main">
+        <div className="eh-container">
+          <section className="eh-form-shell eh-form-shell-narrow">
+            <p className="eh-eyebrow">Join EventHub</p>
+            <h1
+              className="eh-page-title"
+              style={{ fontSize: "2.2rem", marginBottom: "8px" }}
             >
-              {isLoading ? (
-                <span className="btn-loading-content">
-                  <span className="btn-spinner" aria-hidden="true"></span>
-                  Creating account...
-                </span>
-              ) : (
-                "Create account"
-              )}
-            </button>
-          </form>
+              Create account
+            </h1>
+            <p
+              style={{
+                margin: "0 0 24px",
+                color: "var(--color-muted)",
+                fontSize: "0.95rem",
+              }}
+            >
+              Discover upcoming events, claim QR tickets, or host your own.
+            </p>
 
-          <p className="login-footer">
-            Already have an account?{" "}
-            <Link to="/" className="auth-switch-link">
-              Sign in
-            </Link>
-          </p>
-        </section>
+            <form className="eh-form" onSubmit={handleRegister} noValidate>
+              <div className="eh-field">
+                <label htmlFor="full_name">Full name</label>
+                <input
+                  id="full_name"
+                  name="full_name"
+                  type="text"
+                  className="eh-input"
+                  placeholder="Enter your full name"
+                  value={formData.full_name}
+                  onChange={handleChange}
+                  aria-invalid={Boolean(fieldErrors.full_name)}
+                  aria-describedby={
+                    fieldErrors.full_name ? "full_name-error" : undefined
+                  }
+                  autoComplete="name"
+                  disabled={isDisabled}
+                  required
+                />
+                {fieldErrors.full_name && (
+                  <p id="full_name-error" className="eh-field-error" role="alert">
+                    {fieldErrors.full_name}
+                  </p>
+                )}
+              </div>
+
+              <div className="eh-field">
+                <label htmlFor="username">Username</label>
+                <input
+                  id="username"
+                  name="username"
+                  type="text"
+                  className="eh-input"
+                  placeholder="Choose a unique username"
+                  value={formData.username}
+                  onChange={handleChange}
+                  aria-invalid={Boolean(fieldErrors.username)}
+                  aria-describedby={
+                    fieldErrors.username ? "username-error" : undefined
+                  }
+                  autoComplete="username"
+                  disabled={isDisabled}
+                  required
+                />
+                {fieldErrors.username && (
+                  <p id="username-error" className="eh-field-error" role="alert">
+                    {fieldErrors.username}
+                  </p>
+                )}
+              </div>
+
+              <div className="eh-field">
+                <label htmlFor="email">Email address</label>
+                <input
+                  id="email"
+                  name="email"
+                  type="email"
+                  className="eh-input"
+                  placeholder="you@example.com"
+                  value={formData.email}
+                  onChange={handleChange}
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  aria-describedby={
+                    fieldErrors.email ? "email-error" : undefined
+                  }
+                  autoComplete="email"
+                  disabled={isDisabled}
+                  required
+                />
+                {fieldErrors.email && (
+                  <p id="email-error" className="eh-field-error" role="alert">
+                    {fieldErrors.email}
+                  </p>
+                )}
+              </div>
+
+              <div className="eh-field">
+                <label htmlFor="password">Password</label>
+                <div className="eh-password-wrap">
+                  <input
+                    id="password"
+                    name="password"
+                    className="eh-input"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="Create a strong password"
+                    value={formData.password}
+                    onChange={handleChange}
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={
+                      fieldErrors.password ? "password-error" : undefined
+                    }
+                    autoComplete="new-password"
+                    disabled={isDisabled}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="eh-password-toggle"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    disabled={isDisabled}
+                  >
+                    <EyeIcon visible={showPassword} />
+                  </button>
+                </div>
+                {fieldErrors.password && (
+                  <p id="password-error" className="eh-field-error" role="alert">
+                    {fieldErrors.password}
+                  </p>
+                )}
+              </div>
+
+              <div className="eh-field">
+                <label htmlFor="confirm_password">Confirm password</label>
+                <div className="eh-password-wrap">
+                  <input
+                    id="confirm_password"
+                    name="confirm_password"
+                    className="eh-input"
+                    type={showConfirmPassword ? "text" : "password"}
+                    placeholder="Re-enter your password"
+                    value={formData.confirm_password}
+                    onChange={handleChange}
+                    aria-invalid={Boolean(fieldErrors.confirm_password)}
+                    aria-describedby={
+                      fieldErrors.confirm_password
+                        ? "confirm_password-error"
+                        : undefined
+                    }
+                    autoComplete="new-password"
+                    disabled={isDisabled}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="eh-password-toggle"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    aria-label={
+                      showConfirmPassword
+                        ? "Hide confirm password"
+                        : "Show confirm password"
+                    }
+                    aria-pressed={showConfirmPassword}
+                    disabled={isDisabled}
+                  >
+                    <EyeIcon visible={showConfirmPassword} />
+                  </button>
+                </div>
+                {fieldErrors.confirm_password && (
+                  <p
+                    id="confirm_password-error"
+                    className="eh-field-error"
+                    role="alert"
+                  >
+                    {fieldErrors.confirm_password}
+                  </p>
+                )}
+              </div>
+
+              {generalError && (
+                <div className="eh-alert is-error" role="alert">
+                  <span>{generalError}</span>
+                </div>
+              )}
+
+              {successMessage && (
+                <div className="eh-alert is-success" role="status">
+                  <span>{successMessage}</span>
+                </div>
+              )}
+
+              <button
+                className="eh-btn eh-btn-primary"
+                type="submit"
+                disabled={isDisabled}
+              >
+                {isLoading ? "Creating account..." : "Create account"}
+              </button>
+            </form>
+
+            <p
+              style={{
+                margin: "20px 0 0",
+                fontSize: "0.9rem",
+                color: "var(--color-muted)",
+              }}
+            >
+              Already have an account?{" "}
+              <Link
+                to="/login"
+                style={{
+                  color: "var(--color-terracotta)",
+                  fontWeight: 600,
+                }}
+              >
+                Sign in
+              </Link>
+            </p>
+          </section>
+        </div>
       </main>
     </div>
   );

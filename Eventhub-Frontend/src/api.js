@@ -46,7 +46,7 @@ function updateStoredTokens(access, refresh = null) {
 function clearSessionAndRedirect() {
   clearAuthTokens();
   setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE);
-  window.location.href = "/";
+  window.location.href = "/login";
 }
 
 async function refreshAccessToken() {

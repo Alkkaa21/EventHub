@@ -30,6 +30,7 @@ class Event(models.Model):
         decimal_places=2,
         validators=[MinValueValidator(0)],
     )
+    image_url = models.URLField(max_length=500, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

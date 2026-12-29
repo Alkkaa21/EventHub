@@ -13,18 +13,20 @@ import {
 const EVENTS_URL = `${API_BASE}/events/`;
 const REGISTER_URL = `${API_BASE}/events/register/`;
 
-// Format the event date, for example: 11 Dec 2027
-function formatDate(dateString) {
-  if (!dateString) return "Date unavailable";
+// Format the event date for lineup display, e.g. { dayMonth: "11 DEC", year: "2027" }
+function formatLineupDate(dateString) {
+  if (!dateString) return { dayMonth: "TBA", year: "" };
 
-  return new Date(`${dateString}T00:00:00`).toLocaleDateString(
-    "en-IN",
-    {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-    }
-  );
+  const parsed = new Date(`${dateString}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return { dayMonth: dateString, year: "" };
+  }
+
+  const day = parsed.toLocaleDateString("en-IN", { day: "2-digit" });
+  const month = parsed
+    .toLocaleDateString("en-IN", { month: "short" })
+    .toUpperCase();
+  return { dayMonth: `${day} ${month}`, year: String(parsed.getFullYear()) };
 }
 
 // Format the event time, for example: 10:00 AM
@@ -48,31 +50,6 @@ function hasEventPassed(event) {
 
   const eventDateTime = new Date(`${event.date}T${event.time}`);
   return eventDateTime.getTime() < Date.now();
-}
-
-// Compute countdown string (e.g. "Starts in 3 days", "Starts in 5 hours", "Starts today")
-function getCountdownText(event) {
-  if (!event.date || !event.time) return null;
-  const eventDateTime = new Date(`${event.date}T${event.time}`);
-  const now = Date.now();
-  const diffMs = eventDateTime.getTime() - now;
-
-  if (diffMs <= 0) return null;
-
-  const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-  if (diffDays > 1) {
-    return `Starts in ${diffDays} days`;
-  } else if (diffDays === 1) {
-    return "Starts tomorrow";
-  } else if (diffHours > 1) {
-    return `Starts in ${diffHours} hours`;
-  } else if (diffHours === 1) {
-    return "Starts in 1 hour";
-  } else {
-    return "Starts very soon";
-  }
 }
 
 // Format price in Indian rupees.
@@ -104,6 +81,8 @@ function Events() {
   const [toasts, setToasts] = useState([]);
   const [registeringEventId, setRegisteringEventId] = useState(null);
   const [justRegisteredId, setJustRegisteredId] = useState(null);
+  const [brokenImages, setBrokenImages] = useState({});
+  const [selectedEvent, setSelectedEvent] = useState(null);
 
   // URL query parameters are the source of truth for filters, sorting, and page
   const rawPageParam = searchParams.get("page");
@@ -332,7 +311,7 @@ function Events() {
       if (err instanceof ApiError && err.status === 401) {
         setSessionExpiredNotice();
         clearAuthTokens();
-        navigate("/");
+        navigate("/login");
         return;
       }
 
@@ -346,21 +325,13 @@ function Events() {
     <div className="page-transition">
       <Navbar />
 
-      {/* Toast Notification Container */}
-      <div className="toast-container" aria-live="polite">
+      <div className="eh-toast-container" aria-live="polite">
         {toasts.map((toast) => (
-          <div key={toast.id} className={`toast-card ${toast.type}`}>
-            <span className="toast-icon">
-              {toast.type === "success" ? (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-              ) : (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-              )}
-            </span>
-            <span className="toast-message">{toast.message}</span>
+          <div key={toast.id} className={`eh-toast ${toast.type}`}>
+            <span>{toast.message}</span>
             <button
               type="button"
-              className="toast-close"
+              className="eh-toast-close"
               onClick={() => removeToast(toast.id)}
               aria-label="Close notification"
             >
@@ -370,451 +341,502 @@ function Events() {
         ))}
       </div>
 
-      {/* Pine Hero Section with Integrated Search */}
-      <section className="discover-hero" aria-label="Discover events">
-        <div className="discover-hero-inner">
-          <span className="hero-eyebrow">EVENTHUB</span>
-          <h1 className="hero-title">Discover Events</h1>
-          <p className="hero-subtitle">
-            Curated gatherings and premier experiences across workshops, talks, and live sessions.
-          </p>
-
-          <form
-            className="hero-search-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              updateQueryParams(
-                { search: searchInput.trim() },
-                { resetPage: true }
-              );
-            }}
-          >
-            <div className="hero-search-input-wrap">
-              <span className="search-icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-              </span>
-              <input
-                type="search"
-                className="events-search-input"
-                placeholder="Search events by title or description..."
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                aria-label="Search events"
-              />
-              {searchInput && (
-                <button
-                  type="button"
-                  className="search-clear-btn"
-                  onClick={handleClearSearch}
-                  aria-label="Clear search"
-                >
-                  ×
-                </button>
-              )}
+      <main className="eh-main" ref={resultsTopRef}>
+        <div className="eh-container">
+          <header className="eh-page-header">
+            <div>
+              <p className="eh-eyebrow">Explore</p>
+              <h1 className="eh-page-title">Discover Events</h1>
+              <p className="eh-page-subtitle">
+                Browse upcoming sessions, filter by date or price, and claim
+                your QR ticket.
+              </p>
             </div>
+          </header>
 
-            <button type="submit" className="hero-search-btn">
-              Search
-            </button>
-          </form>
-        </div>
-      </section>
-
-      <main className="events-page events-page-body" ref={resultsTopRef}>
-        {/* Clean White Filter Bar Below Hero */}
-        <section className="events-toolbar" aria-label="Filter and sort events">
-          <div className="filters-controls-row">
-            <div className="date-filters-group">
-              <div className="date-filter-field">
-                <label htmlFor="date-from">From</label>
+          <section className="eh-toolbar" aria-label="Search and filter events">
+            <form
+              className="eh-search-row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateQueryParams(
+                  { search: searchInput.trim() },
+                  { resetPage: true }
+                );
+              }}
+            >
+              <div className="eh-search-input-wrap">
                 <input
-                  id="date-from"
-                  type="date"
-                  className="filter-date-input"
-                  value={dateFrom}
-                  max={dateTo || undefined}
-                  onChange={(e) =>
-                    updateQueryParams(
-                      { date_from: e.target.value },
-                      { resetPage: true }
-                    )
-                  }
+                  type="search"
+                  className="eh-input"
+                  placeholder="Search events by title or description..."
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  aria-label="Search events"
                 />
-              </div>
-
-              <div className="date-filter-field">
-                <label htmlFor="date-to">To</label>
-                <input
-                  id="date-to"
-                  type="date"
-                  className="filter-date-input"
-                  value={dateTo}
-                  min={dateFrom || undefined}
-                  onChange={(e) =>
-                    updateQueryParams(
-                      { date_to: e.target.value },
-                      { resetPage: true }
-                    )
-                  }
-                />
-              </div>
-            </div>
-
-            <div className="filter-chips" role="group" aria-label="Event filters">
-              <button
-                type="button"
-                className={`filter-chip ${freeOnly ? "active" : ""}`}
-                aria-pressed={freeOnly}
-                onClick={() =>
-                  updateQueryParams(
-                    { free: freeOnly ? "" : "true" },
-                    { resetPage: true }
-                  )
-                }
-              >
-                Free Events
-              </button>
-
-              <button
-                type="button"
-                className={`filter-chip ${upcomingOnly ? "active" : ""}`}
-                aria-pressed={upcomingOnly}
-                onClick={() =>
-                  updateQueryParams(
-                    { upcoming: upcomingOnly ? "" : "true" },
-                    { resetPage: true }
-                  )
-                }
-              >
-                Upcoming Only
-              </button>
-
-              {(hasActiveFilters || ordering !== "date") && (
-                <button
-                  type="button"
-                  className="filter-chip filter-chip-reset"
-                  onClick={handleResetFilters}
-                >
-                  Clear Filters
-                </button>
-              )}
-            </div>
-
-            <div className="sort-control">
-              <label htmlFor="event-ordering">Sort by</label>
-              <select
-                id="event-ordering"
-                className="sort-select"
-                value={ordering}
-                onChange={(e) =>
-                  updateQueryParams(
-                    {
-                      ordering:
-                        e.target.value === "date" ? "" : e.target.value,
-                    },
-                    { resetPage: true }
-                  )
-                }
-              >
-                <option value="date">Date: Earliest first</option>
-                <option value="-date">Date: Latest first</option>
-              </select>
-            </div>
-          </div>
-        </section>
-
-        {displayError && (
-          <div className="events-error error-banner" role="alert">
-            <span>
-              {errorStatus === 404 && rawPageParam && rawPageParam !== "1"
-                ? "That page does not exist or has no events."
-                : displayError}
-            </span>
-            {!validationError && (
-              <div className="error-banner-actions">
-                {errorStatus === 404 && rawPageParam && rawPageParam !== "1" ? (
+                {searchInput && (
                   <button
                     type="button"
-                    className="secondary-button error-action-btn"
-                    onClick={() => updateQueryParams({ page: "1" })}
+                    className="eh-search-clear"
+                    onClick={handleClearSearch}
+                    aria-label="Clear search"
                   >
-                    Go to Page 1
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="secondary-button error-action-btn"
-                    onClick={() => setRetryKey((k) => k + 1)}
-                  >
-                    Try Again
+                    ×
                   </button>
                 )}
               </div>
-            )}
-          </div>
-        )}
 
-        {/* Skeleton Loading State */}
-        {loading && (
-          <section className="events-grid">
-            {[1, 2, 3].map((n) => (
-              <article className="event-card skeleton-card" key={n}>
-                <div className="skeleton-cover"></div>
-                <div className="skeleton-body">
-                  <div className="skeleton-row header-shimmer"></div>
-                  <div className="skeleton-row title-shimmer"></div>
-                  <div className="skeleton-row desc-shimmer"></div>
-                  <div className="skeleton-row desc-shimmer short"></div>
-                  <div className="skeleton-details">
-                    <div className="skeleton-row meta-shimmer"></div>
-                    <div className="skeleton-row meta-shimmer"></div>
-                  </div>
-                  <div className="skeleton-row button-shimmer"></div>
-                </div>
-              </article>
-            ))}
-          </section>
-        )}
-
-        {/* Empty State When No Events Match */}
-        {!loading && !displayError && events.length === 0 && (
-          <section className="events-empty">
-            <div className="empty-icon-wrap" aria-hidden="true">
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="8" y1="12" x2="16" y2="12"></line></svg>
-            </div>
-            <h2>
-              {hasActiveFilters ? "No matching events found" : "No events available"}
-            </h2>
-            <p>
-              {hasActiveFilters
-                ? "Try adjusting your search terms, date range, or clearing active filters."
-                : "Check back later for newly announced experiences."}
-            </p>
-            {hasActiveFilters && (
-              <button
-                type="button"
-                className="reset-filters-button"
-                onClick={handleResetFilters}
-              >
-                Reset Filters
+              <button type="submit" className="eh-btn eh-btn-primary">
+                Search
               </button>
-            )}
-          </section>
-        )}
+            </form>
 
-        {/* Events Grid */}
-        {!loading && !displayError && events.length > 0 && (
-          <section className="events-grid">
-            {events.map((event) => {
-              const past = hasEventPassed(event);
-              const isRegistering = registeringEventId === event.id;
-              const isCelebrated = justRegisteredId === event.id;
-              const capacity = event.capacity || 1;
-              const registeredCount = event.registered_count || 0;
-              const spotsLeft =
-                event.spots_left !== undefined
-                  ? event.spots_left
-                  : Math.max(0, capacity - registeredCount);
-              const isSoldOut = spotsLeft <= 0;
-              const fillRatio = Math.min(1, registeredCount / capacity);
-              const isAlmostFull = !past && !isSoldOut && spotsLeft / capacity <= 0.2;
-              const countdownText = !past ? getCountdownText(event) : null;
-              const coverImage = event.image || event.cover_image;
-              const coverInitial = (event.title?.trim().charAt(0) || "E").toUpperCase();
+            <div className="eh-filters-row">
+              <div className="eh-date-pair">
+                <div className="eh-field">
+                  <label htmlFor="date-from">From</label>
+                  <input
+                    id="date-from"
+                    type="date"
+                    className="eh-input"
+                    value={dateFrom}
+                    max={dateTo || undefined}
+                    onChange={(e) =>
+                      updateQueryParams(
+                        { date_from: e.target.value },
+                        { resetPage: true }
+                      )
+                    }
+                  />
+                </div>
 
-              return (
-                <article
-                  className={`event-card ${past ? "is-past" : ""} ${isCelebrated ? "celebrating" : ""}`}
-                  key={event.id}
+                <div className="eh-field">
+                  <label htmlFor="date-to">To</label>
+                  <input
+                    id="date-to"
+                    type="date"
+                    className="eh-input"
+                    value={dateTo}
+                    min={dateFrom || undefined}
+                    onChange={(e) =>
+                      updateQueryParams(
+                        { date_to: e.target.value },
+                        { resetPage: true }
+                      )
+                    }
+                  />
+                </div>
+              </div>
+
+              <div
+                className="eh-filter-chips"
+                role="group"
+                aria-label="Event filters"
+              >
+                <button
+                  type="button"
+                  className={`eh-chip ${freeOnly ? "is-active" : ""}`}
+                  aria-pressed={freeOnly}
+                  onClick={() =>
+                    updateQueryParams(
+                      { free: freeOnly ? "" : "true" },
+                      { resetPage: true }
+                    )
+                  }
                 >
-                  {/* Cover Image / Pine Fallback + Overlaid Date & Status Badges */}
-                  <div className="event-card-cover">
-                    {coverImage ? (
-                      <img
-                        src={coverImage}
-                        alt={event.title}
-                        className="event-card-cover-img"
-                      />
-                    ) : (
-                      <div className="event-card-cover-fallback" aria-hidden="true">
-                        <svg className="event-cover-pattern" width="100%" height="100%">
-                          <defs>
-                            <pattern
-                              id={`cover-dots-${event.id}`}
-                              width="20"
-                              height="20"
-                              patternUnits="userSpaceOnUse"
-                            >
-                              <circle cx="2" cy="2" r="1.4" fill="currentColor" />
-                            </pattern>
-                          </defs>
-                          <rect width="100%" height="100%" fill={`url(#cover-dots-${event.id})`} />
-                        </svg>
-                        <span className="event-cover-initial">{coverInitial}</span>
-                      </div>
-                    )}
+                  Free Events
+                </button>
 
-                    <span className="event-card-date-badge">
-                      {formatDate(event.date)}
-                    </span>
+                <button
+                  type="button"
+                  className={`eh-chip ${upcomingOnly ? "is-active" : ""}`}
+                  aria-pressed={upcomingOnly}
+                  onClick={() =>
+                    updateQueryParams(
+                      { upcoming: upcomingOnly ? "" : "true" },
+                      { resetPage: true }
+                    )
+                  }
+                >
+                  Upcoming Only
+                </button>
 
-                    <span
-                      className={`event-status event-card-status-corner ${
-                        past ? "past" : isSoldOut ? "sold-out" : "upcoming"
-                      }`}
+                {(hasActiveFilters || ordering !== "date") && (
+                  <button
+                    type="button"
+                    className="eh-chip"
+                    onClick={handleResetFilters}
+                  >
+                    Clear Filters
+                  </button>
+                )}
+              </div>
+
+              <div className="eh-field">
+                <label htmlFor="event-ordering">Sort by</label>
+                <select
+                  id="event-ordering"
+                  className="eh-select"
+                  value={ordering}
+                  onChange={(e) =>
+                    updateQueryParams(
+                      {
+                        ordering:
+                          e.target.value === "date" ? "" : e.target.value,
+                      },
+                      { resetPage: true }
+                    )
+                  }
+                >
+                  <option value="date">Date: Earliest first</option>
+                  <option value="-date">Date: Latest first</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          {displayError && (
+            <div className="eh-alert is-error" role="alert">
+              <span>
+                {errorStatus === 404 && rawPageParam && rawPageParam !== "1"
+                  ? "That page does not exist or has no events."
+                  : displayError}
+              </span>
+              {!validationError && (
+                <div>
+                  {errorStatus === 404 && rawPageParam && rawPageParam !== "1" ? (
+                    <button
+                      type="button"
+                      className="eh-btn eh-btn-secondary eh-btn-sm"
+                      onClick={() => updateQueryParams({ page: "1" })}
                     >
-                      {past ? "Ended" : isSoldOut ? "Sold Out" : "Upcoming"}
-                    </span>
-                  </div>
+                      Go to Page 1
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="eh-btn eh-btn-secondary eh-btn-sm"
+                      onClick={() => setRetryKey((k) => k + 1)}
+                    >
+                      Try Again
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
-                  {/* Card Body */}
-                  <div className="event-card-body">
-                    {(isAlmostFull || countdownText) && (
-                      <div className="status-badges-group">
-                        {isAlmostFull && (
-                          <span className="badge-almost-full">
-                            Almost Full
-                          </span>
-                        )}
-                        {countdownText && (
-                          <div className="countdown-pill" aria-label={countdownText}>
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                            <span>{countdownText}</span>
-                          </div>
-                        )}
-                      </div>
-                    )}
+          {loading && (
+            <div className="eh-empty-state" aria-busy="true">
+              <p>Loading events...</p>
+            </div>
+          )}
 
-                    <h2>{event.title}</h2>
+          {!loading && !displayError && events.length === 0 && (
+            <div className="eh-empty-state">
+              <h2>
+                {hasActiveFilters
+                  ? "No matching events found"
+                  : "No events available"}
+              </h2>
+              <p>
+                {hasActiveFilters
+                  ? "Try adjusting your search terms, date range, or clearing active filters."
+                  : "Check back later for newly announced events."}
+              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="eh-btn eh-btn-primary"
+                  onClick={handleResetFilters}
+                >
+                  Reset Filters
+                </button>
+              )}
+            </div>
+          )}
 
-                    <p className="event-description">
-                      {event.description}
-                    </p>
+          {!loading && !displayError && events.length > 0 && (
+            <div className="eh-cards-grid">
+              {events.map((event) => {
+                const past = hasEventPassed(event);
+                const isRegistering = registeringEventId === event.id;
+                const isCelebrated = justRegisteredId === event.id;
+                const capacity = event.capacity || 1;
+                const registeredCount = event.registered_count || 0;
+                const spotsLeft =
+                  event.spots_left !== undefined
+                    ? event.spots_left
+                    : Math.max(0, capacity - registeredCount);
+                const isSoldOut = spotsLeft <= 0;
+                const { dayMonth, year } = formatLineupDate(event.date);
+                const timeText = formatTime(event.time);
+                const imageSrc =
+                  event.image_url || event.image || event.cover_image;
+                const showImage = Boolean(imageSrc) && !brokenImages[event.id];
 
-                    <div className="event-details">
-                      <p>
-                        <span className="detail-icon" aria-hidden="true">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                        </span>
-                        <span>{formatTime(event.time)}</span>
-                      </p>
-
-                      <p>
-                        <span className="detail-icon" aria-hidden="true">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-                        </span>
-                        <span>{event.venue}</span>
-                      </p>
-
-                      <p>
-                        <span className="detail-icon" aria-hidden="true">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-                        </span>
-                        <span>
-                          {registeredCount} / {capacity} registered ·{" "}
-                          {isSoldOut ? "Sold Out" : `${spotsLeft} spots left`}
-                        </span>
-                      </p>
-
-                      {/* Capacity Progress Bar */}
-                      <div className="capacity-bar-container" title={`${Math.round(fillRatio * 100)}% capacity filled`}>
-                        <div
-                          className={`capacity-bar-fill ${isAlmostFull ? "is-critical" : isSoldOut ? "is-full" : ""}`}
-                          style={{ width: `${Math.round(fillRatio * 100)}%` }}
+                return (
+                  <article
+                    key={event.id}
+                    className={`eh-event-card ${past ? "is-past" : ""}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedEvent(event)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedEvent(event);
+                      }
+                    }}
+                  >
+                    <div className="eh-card-media">
+                      {showImage ? (
+                        <img
+                          src={imageSrc}
+                          alt={event.title}
+                          className="eh-card-img"
+                          onError={() =>
+                            setBrokenImages((prev) => ({
+                              ...prev,
+                              [event.id]: true,
+                            }))
+                          }
                         />
-                      </div>
+                      ) : (
+                        <div className="eh-card-fallback" aria-hidden="true">
+                          <span className="eh-card-fallback-date">
+                            {dayMonth}
+                          </span>
+                          {year && (
+                            <span className="eh-card-fallback-year">
+                              {year}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {showImage && (
+                        <span className="eh-card-date-stamp">{dayMonth}</span>
+                      )}
+
+                      {past && <span className="eh-card-badge">Ended</span>}
                     </div>
 
-                    {/* Clean Footer Row: Price Left, Actions Right */}
-                    <div className="event-card-footer">
-                      <div className="event-price-block">
-                        <span className="event-price-label">Ticket</span>
-                        <span className="event-price">
-                          {formatPrice(event.price)}
-                        </span>
-                      </div>
+                    <div className="eh-card-body">
+                      <p className="eh-card-date">
+                        {[dayMonth, year, timeText].filter(Boolean).join(" · ")}
+                      </p>
+                      <h2 className="eh-card-title">{event.title}</h2>
+                      <p className="eh-card-venue">{event.venue}</p>
 
-                      <div className="event-card-actions">
-                        {event.is_owner && (
+                      <div
+                        className="eh-card-footer"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="eh-card-price-block">
+                          <strong>{formatPrice(event.price)}</strong>
+                          <span>
+                            {past
+                              ? "Ended"
+                              : isSoldOut
+                                ? "Sold Out"
+                                : `${spotsLeft} spots left`}
+                          </span>
+                        </div>
+
+                        <div className="eh-card-actions">
+                          {event.is_owner && (
+                            <button
+                              type="button"
+                              className="eh-btn eh-btn-secondary eh-btn-sm"
+                              onClick={() =>
+                                navigate(`/edit-event/${event.id}`, {
+                                  state: { event },
+                                })
+                              }
+                            >
+                              Edit
+                            </button>
+                          )}
+
                           <button
                             type="button"
-                            className="edit-event-btn"
-                            onClick={() => navigate(`/edit-event/${event.id}`, { state: { event } })}
+                            className="eh-btn eh-btn-primary eh-btn-sm"
+                            onClick={() => handleRegister(event)}
+                            disabled={past || isSoldOut || isRegistering}
                           >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                            </svg>
-                            Edit
+                            {isRegistering
+                              ? "Registering..."
+                              : isCelebrated
+                                ? "Registered"
+                                : past
+                                  ? "Ended"
+                                  : isSoldOut
+                                    ? "Sold Out"
+                                    : "Register"}
                           </button>
-                        )}
-
-                        <button
-                          type="button"
-                          className={`register-button ${isCelebrated ? "is-success-btn" : ""}`}
-                          onClick={() => handleRegister(event)}
-                          disabled={past || isSoldOut || isRegistering}
-                        >
-                          {isRegistering ? (
-                            <span className="btn-loading-content">
-                              <span className="btn-spinner" aria-hidden="true"></span>
-                              Registering...
-                            </span>
-                          ) : isCelebrated ? (
-                            <span className="btn-success-content">
-                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                              Registered!
-                            </span>
-                          ) : past ? (
-                            "Ended"
-                          ) : isSoldOut ? (
-                            "Sold Out"
-                          ) : (
-                            "Register"
-                          )}
-                        </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
-          </section>
-        )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
 
-        {/* Pagination Controls */}
-        {!loading && !displayError && events.length > 0 && (
-          <nav className="pagination-bar" aria-label="Events pagination">
-            <button
-              type="button"
-              className="secondary-button pagination-btn"
-              onClick={() => handlePageChange(currentPage - 1)}
-              disabled={loading || !prevPageUrl}
-            >
-              ← Previous
-            </button>
+          {!loading && !displayError && events.length > 0 && (
+            <nav className="eh-pagination" aria-label="Events pagination">
+              <button
+                type="button"
+                className="eh-btn eh-btn-secondary eh-btn-sm"
+                onClick={() => handlePageChange(currentPage - 1)}
+                disabled={loading || !prevPageUrl}
+              >
+                ← Previous
+              </button>
 
-            <div className="pagination-info">
-              <span className="pagination-page-label">
-                Page {currentPage} of {totalPages}
-              </span>
-              <span className="pagination-count-label">
-                Showing {startItem}–{endItem} of {totalCount}{" "}
+              <span>
+                Page {currentPage} of {totalPages} · Showing {startItem}–
+                {endItem} of {totalCount}{" "}
                 {totalCount === 1 ? "event" : "events"}
               </span>
-            </div>
 
-            <button
-              type="button"
-              className="secondary-button pagination-btn"
-              onClick={() => handlePageChange(currentPage + 1)}
-              disabled={loading || !nextPageUrl}
-            >
-              Next →
-            </button>
-          </nav>
-        )}
+              <button
+                type="button"
+                className="eh-btn eh-btn-secondary eh-btn-sm"
+                onClick={() => handlePageChange(currentPage + 1)}
+                disabled={loading || !nextPageUrl}
+              >
+                Next →
+              </button>
+            </nav>
+          )}
+        </div>
       </main>
+
+      {selectedEvent &&
+        (() => {
+          const ev = selectedEvent;
+          const past = hasEventPassed(ev);
+          const isRegistering = registeringEventId === ev.id;
+          const isCelebrated = justRegisteredId === ev.id;
+          const capacity = ev.capacity || 1;
+          const registeredCount = ev.registered_count || 0;
+          const spotsLeft =
+            ev.spots_left !== undefined
+              ? ev.spots_left
+              : Math.max(0, capacity - registeredCount);
+          const isSoldOut = spotsLeft <= 0;
+          const { dayMonth, year } = formatLineupDate(ev.date);
+          const timeText = formatTime(ev.time);
+          const imageSrc = ev.image_url || ev.image || ev.cover_image;
+          const showImage = Boolean(imageSrc) && !brokenImages[ev.id];
+
+          return (
+            <div
+              className="eh-modal-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="eh-event-modal-title"
+              onClick={() => setSelectedEvent(null)}
+            >
+              <div className="eh-modal" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="eh-modal-close"
+                  onClick={() => setSelectedEvent(null)}
+                  aria-label="Close event details"
+                >
+                  ×
+                </button>
+
+                <div
+                  className="eh-card-media"
+                  style={{ marginBottom: "18px", borderRadius: "4px" }}
+                >
+                  {showImage ? (
+                    <img
+                      src={imageSrc}
+                      alt={ev.title}
+                      className="eh-card-img"
+                      onError={() =>
+                        setBrokenImages((prev) => ({
+                          ...prev,
+                          [ev.id]: true,
+                        }))
+                      }
+                    />
+                  ) : (
+                    <div className="eh-card-fallback" aria-hidden="true">
+                      <span className="eh-card-fallback-date">{dayMonth}</span>
+                      {year && (
+                        <span className="eh-card-fallback-year">{year}</span>
+                      )}
+                    </div>
+                  )}
+                  {past && <span className="eh-card-badge">Ended</span>}
+                </div>
+
+                <p className="eh-card-date">
+                  {[dayMonth, year, timeText].filter(Boolean).join(" · ")} ·{" "}
+                  {ev.venue}
+                </p>
+                <h2
+                  id="eh-event-modal-title"
+                  className="eh-page-title"
+                  style={{ fontSize: "2rem", margin: "6px 0 12px" }}
+                >
+                  {ev.title}
+                </h2>
+                <p style={{ margin: "0 0 16px", whiteSpace: "pre-line" }}>
+                  {ev.description}
+                </p>
+                <p style={{ margin: "0 0 20px", fontWeight: 600 }}>
+                  {formatPrice(ev.price)} ·{" "}
+                  {past
+                    ? "Ended"
+                    : isSoldOut
+                      ? "Sold Out"
+                      : `${spotsLeft} of ${capacity} spots left`}
+                </p>
+
+                <div className="eh-card-actions">
+                  {ev.is_owner && (
+                    <button
+                      type="button"
+                      className="eh-btn eh-btn-secondary"
+                      onClick={() => {
+                        setSelectedEvent(null);
+                        navigate(`/edit-event/${ev.id}`, {
+                          state: { event: ev },
+                        });
+                      }}
+                    >
+                      Edit Event
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="eh-btn eh-btn-primary"
+                    onClick={() => handleRegister(ev)}
+                    disabled={past || isSoldOut || isRegistering}
+                  >
+                    {isRegistering
+                      ? "Registering..."
+                      : isCelebrated
+                        ? "Registered"
+                        : past
+                          ? "Ended"
+                          : isSoldOut
+                            ? "Sold Out"
+                            : "Register"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </div>
   );
 }

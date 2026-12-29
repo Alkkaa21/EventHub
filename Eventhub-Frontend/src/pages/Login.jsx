@@ -109,61 +109,80 @@ function Login() {
   return (
     <div className="page-transition">
       <Navbar minimal />
-      <main className="login-page">
-        <section className="login-card">
-          <div className="login-brand">
-            <span className="login-brand-icon" aria-hidden="true">E</span>
-            <span>EventHub</span>
-          </div>
+      <main className="eh-main">
+        <div className="eh-container">
+          <section className="eh-form-shell eh-form-shell-narrow">
+            <p className="eh-eyebrow">Welcome back</p>
+            <h1
+              className="eh-page-title"
+              style={{ fontSize: "2.2rem", marginBottom: "8px" }}
+            >
+              Sign in to EventHub
+            </h1>
+            <p
+              style={{
+                margin: "0 0 24px",
+                color: "var(--color-muted)",
+                fontSize: "0.95rem",
+              }}
+            >
+              Discover events, access your QR tickets, and manage events you
+              organize.
+            </p>
 
-          <h1>Welcome back</h1>
-          <p className="login-subtitle">
-            Sign in to discover events and manage your registrations.
-          </p>
-
-          <form onSubmit={handleLogin}>
-            <div className="login-field">
-              <label htmlFor="identifier">Username or email</label>
-              <input
-                id="identifier"
-                type="text"
-                placeholder="Enter your username or email"
-                value={identifier}
-                onChange={(event) => setIdentifier(event.target.value)}
-                autoComplete="username"
-                disabled={isLoading}
-                required
-              />
-            </div>
-
-            <div className="login-field">
-              <label htmlFor="password">Password</label>
-              <div className="password-input-wrap">
+            <form className="eh-form" onSubmit={handleLogin}>
+              <div className="eh-field">
+                <label htmlFor="identifier">Username or email</label>
                 <input
-                  id="password"
-                  type={showPassword ? "text" : "password"}
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  autoComplete="current-password"
+                  id="identifier"
+                  className="eh-input"
+                  type="text"
+                  placeholder="Enter your username or email"
+                  value={identifier}
+                  onChange={(event) => setIdentifier(event.target.value)}
+                  autoComplete="username"
                   disabled={isLoading}
                   required
                 />
-                <button
-                  type="button"
-                  className="password-toggle-btn"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-pressed={showPassword}
-                  disabled={isLoading}
-                >
-                  <EyeIcon visible={showPassword} />
-                </button>
               </div>
-            </div>
 
-            <div className="remember-row">
-              <label className="checkbox-field" htmlFor="remember-me">
+              <div className="eh-field">
+                <label htmlFor="password">Password</label>
+                <div className="eh-password-wrap">
+                  <input
+                    id="password"
+                    className="eh-input"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete="current-password"
+                    disabled={isLoading}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="eh-password-toggle"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    disabled={isLoading}
+                  >
+                    <EyeIcon visible={showPassword} />
+                  </button>
+                </div>
+              </div>
+
+              <label
+                htmlFor="remember-me"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  fontSize: "0.9rem",
+                  cursor: "pointer",
+                }}
+              >
                 <input
                   id="remember-me"
                   type="checkbox"
@@ -173,43 +192,48 @@ function Login() {
                 />
                 <span>Remember me on this device</span>
               </label>
-            </div>
 
-            {notice && (
-              <p className="create-event-success" role="status">
-                {notice}
-              </p>
-            )}
-
-            {error && (
-              <p className="login-error" role="alert">
-                {error}
-              </p>
-            )}
-
-            <button
-              className="login-submit"
-              type="submit"
-              disabled={isLoading || !identifier.trim() || !password}
-            >
-              {isLoading ? (
-                <span className="btn-loading-content">
-                  <span className="btn-spinner" aria-hidden="true"></span>
-                  Signing in...
-                </span>
-              ) : (
-                "Sign in"
+              {notice && (
+                <div className="eh-alert is-success" role="status">
+                  <span>{notice}</span>
+                </div>
               )}
-            </button>
-          </form>
 
-          <p className="login-footer">
-            New to EventHub?{" "}
-            <Link to="/register" className="auth-switch-link">
-              Create an account
-            </Link>
-          </p>
-        </section>
+              {error && (
+                <div className="eh-alert is-error" role="alert">
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <button
+                className="eh-btn eh-btn-primary"
+                type="submit"
+                disabled={isLoading || !identifier.trim() || !password}
+              >
+                {isLoading ? "Signing in..." : "Sign in"}
+              </button>
+            </form>
+
+            <p
+              style={{
+                margin: "20px 0 0",
+                fontSize: "0.9rem",
+                color: "var(--color-muted)",
+              }}
+            >
+              New to EventHub?{" "}
+              <Link
+                to="/register"
+                style={{
+                  color: "var(--color-terracotta)",
+                  fontWeight: 600,
+                }}
+              >
+                Create an account
+              </Link>
+            </p>
+          </section>
+        </div>
       </main>
     </div>
   );

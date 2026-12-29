@@ -1,109 +1,271 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { clearAuthTokens } from "../api";
+import {
+  API_BASE,
+  apiFetch,
+  clearAuthTokens,
+  getAccessToken,
+  getRefreshToken,
+} from "../api";
+
+const MY_EVENTS_URL = `${API_BASE}/events/my-events/`;
 
 function Navbar({ minimal = false }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [hasOrganizedEvents, setHasOrganizedEvents] = useState(false);
+  const accountRef = useRef(null);
+
   const navigate = useNavigate();
   const location = useLocation();
 
+  const isAuthenticated = Boolean(getRefreshToken() || getAccessToken());
+
+  useEffect(() => {
+    if (!isAuthenticated || minimal) return;
+
+    const controller = new AbortController();
+    async function checkOrganizerStatus() {
+      try {
+        const response = await apiFetch(MY_EVENTS_URL, {
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        const items = Array.isArray(data) ? data : data.results || [];
+        setHasOrganizedEvents(items.length > 0);
+      } catch {
+        // Non-fatal: keep scanner hidden if check fails
+      }
+    }
+
+    checkOrganizerStatus();
+    return () => controller.abort();
+  }, [isAuthenticated, minimal]);
+
+  useEffect(() => {
+    function handleOutsideClick(event) {
+      if (accountRef.current && !accountRef.current.contains(event.target)) {
+        setAccountOpen(false);
+      }
+    }
+
+    function handleEscape(event) {
+      if (event.key === "Escape") {
+        setAccountOpen(false);
+        setMenuOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, []);
+
   function goTo(path) {
     setMenuOpen(false);
+    setAccountOpen(false);
     navigate(path);
   }
 
   function handleLogout() {
     setMenuOpen(false);
+    setAccountOpen(false);
     clearAuthTokens();
     navigate("/");
   }
 
-  const navItems = [
-    { label: "Discover", path: "/events" },
-    { label: "Dashboard", path: "/dashboard" },
-    { label: "My Events", path: "/my-events" },
-    { label: "Check-In", path: "/check-in" },
-    { label: "My Registrations", path: "/my-registrations" },
-    { label: "My Tickets", path: "/my-tickets" },
-  ];
+  const isTicketsActive =
+    location.pathname === "/my-tickets" ||
+    location.pathname === "/my-registrations";
+  const isOrganizeActive =
+    location.pathname === "/my-events" || location.pathname === "/dashboard";
+  const isScannerActive = location.pathname.startsWith("/check-in");
 
   return (
-    <header className="navbar">
-      <div className="navbar-inner">
+    <header className="eh-nav">
+      <div className="eh-nav-inner">
         <button
           type="button"
-          className="navbar-brand"
-          onClick={() => goTo(minimal ? "/" : "/events")}
+          className="eh-nav-brand"
+          onClick={() => goTo("/")}
         >
-          <span className="navbar-brand-mark" aria-hidden="true">
-            E
-          </span>
-          <span className="navbar-brand-name">EventHub</span>
+          EventHub
         </button>
 
         {!minimal && (
           <>
             <button
               type="button"
-              className="navbar-toggle"
+              className="eh-nav-toggle"
               aria-expanded={menuOpen}
-              aria-controls="primary-navigation"
+              aria-controls="eh-primary-nav"
               aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
               onClick={() => setMenuOpen((prev) => !prev)}
             >
-              {menuOpen ? (
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
-              ) : (
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <line x1="3" y1="6" x2="21" y2="6" />
-                  <line x1="3" y1="12" x2="21" y2="12" />
-                  <line x1="3" y1="18" x2="21" y2="18" />
-                </svg>
-              )}
+              {menuOpen ? "Close" : "Menu"}
             </button>
 
             <nav
-              id="primary-navigation"
-              className={`navbar-menu ${menuOpen ? "is-open" : ""}`}
+              id="eh-primary-nav"
+              className={`eh-nav-menu ${menuOpen ? "is-open" : ""}`}
               aria-label="Primary navigation"
             >
-              <div className="navbar-links">
-                {navItems.map((item) => (
-                  <button
-                    key={item.path}
-                    type="button"
-                    className={`navbar-link ${
-                      location.pathname === item.path ||
-                      (item.path === "/check-in" &&
-                        location.pathname.startsWith("/check-in"))
-                        ? "is-active"
-                        : ""
-                    }`}
-                    onClick={() => goTo(item.path)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
+              <div className="eh-nav-links">
+                <button
+                  type="button"
+                  className={`eh-nav-link ${
+                    location.pathname === "/events" ? "is-active" : ""
+                  }`}
+                  onClick={() => goTo("/events")}
+                >
+                  Explore
+                </button>
 
                 <button
                   type="button"
-                  className="navbar-link"
-                  onClick={handleLogout}
+                  className={`eh-nav-link ${
+                    location.pathname === "/create-event" ? "is-active" : ""
+                  }`}
+                  onClick={() => goTo("/create-event")}
                 >
-                  Logout
+                  Host an Event
                 </button>
               </div>
 
-              <button
-                type="button"
-                className="navbar-cta"
-                onClick={() => goTo("/create-event")}
-              >
-                + Create Event
-              </button>
+              <div className="eh-nav-actions">
+                {isAuthenticated ? (
+                  <>
+                    <div className="eh-account-menu" ref={accountRef}>
+                      <button
+                        type="button"
+                        className="eh-account-trigger"
+                        aria-expanded={accountOpen}
+                        aria-haspopup="menu"
+                        onClick={() => setAccountOpen((prev) => !prev)}
+                      >
+                        <span>My EventHub</span>
+                        <span aria-hidden="true">{accountOpen ? "−" : "+"}</span>
+                      </button>
+
+                      {accountOpen && (
+                        <div className="eh-account-dropdown" role="menu">
+                          <span className="eh-dropdown-section-label">
+                            My EventHub
+                          </span>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={`eh-dropdown-item ${
+                              isTicketsActive ? "is-active" : ""
+                            }`}
+                            onClick={() => goTo("/my-tickets")}
+                          >
+                            My Registrations &amp; Tickets
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={`eh-dropdown-item ${
+                              isOrganizeActive ? "is-active" : ""
+                            }`}
+                            onClick={() => goTo("/my-events")}
+                          >
+                            Events I Organize
+                          </button>
+
+                          {hasOrganizedEvents && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className={`eh-dropdown-item ${
+                                isScannerActive ? "is-active" : ""
+                              }`}
+                              onClick={() => goTo("/check-in")}
+                            >
+                              Check-in Scanner
+                            </button>
+                          )}
+
+                          <div className="eh-dropdown-divider" />
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="eh-dropdown-item is-logout"
+                            onClick={handleLogout}
+                          >
+                            Logout
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="eh-nav-mobile-account">
+                      <span className="eh-dropdown-section-label">
+                        My EventHub
+                      </span>
+                      <button
+                        type="button"
+                        className={`eh-nav-link ${
+                          isTicketsActive ? "is-active" : ""
+                        }`}
+                        onClick={() => goTo("/my-tickets")}
+                      >
+                        My Registrations &amp; Tickets
+                      </button>
+                      <button
+                        type="button"
+                        className={`eh-nav-link ${
+                          isOrganizeActive ? "is-active" : ""
+                        }`}
+                        onClick={() => goTo("/my-events")}
+                      >
+                        Events I Organize
+                      </button>
+                      {hasOrganizedEvents && (
+                        <button
+                          type="button"
+                          className={`eh-nav-link ${
+                            isScannerActive ? "is-active" : ""
+                          }`}
+                          onClick={() => goTo("/check-in")}
+                        >
+                          Check-in Scanner
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="eh-btn eh-btn-secondary eh-btn-sm"
+                        onClick={handleLogout}
+                      >
+                        Logout
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="eh-btn eh-btn-secondary eh-btn-sm"
+                      onClick={() => goTo("/login")}
+                    >
+                      Login
+                    </button>
+                    <button
+                      type="button"
+                      className="eh-btn eh-btn-primary eh-btn-sm"
+                      onClick={() => goTo("/register")}
+                    >
+                      Sign Up
+                    </button>
+                  </>
+                )}
+              </div>
             </nav>
           </>
         )}

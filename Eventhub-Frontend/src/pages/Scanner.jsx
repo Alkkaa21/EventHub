@@ -193,7 +193,7 @@ function Scanner() {
         if (err instanceof ApiError && err.status === 401) {
           setSessionExpiredNotice();
           clearAuthTokens();
-          navigate("/");
+          navigate("/login");
           return;
         }
         setScanResult({
@@ -273,62 +273,69 @@ function Scanner() {
     <div className="page-transition">
       <Navbar />
 
-      <main className="events-page scanner-page">
-        <header className="events-header">
-          <div>
-            <p className="eyebrow">ORGANIZER CHECK-IN</p>
-            <h1>QR Ticket Scanner</h1>
-            <p className="events-subtitle">
-              Scan attendee QR tickets at the entrance. Only the event organizer
-              can check in tickets.
-            </p>
-          </div>
+      <main className="eh-main">
+        <div className="eh-container">
+          <header className="eh-page-header">
+            <div>
+              <p className="eh-eyebrow">Organizer Check-In</p>
+              <h1 className="eh-page-title">QR Ticket Scanner</h1>
+              <p className="eh-page-subtitle">
+                Scan attendee QR tickets at the entrance. Only the event
+                organizer can check in tickets.
+              </p>
+            </div>
 
-          <div className="events-actions">
             <button
               type="button"
-              className="secondary-button"
+              className="eh-btn eh-btn-secondary eh-btn-sm"
               onClick={() => navigate("/my-events")}
             >
-              ← Back to My Events
+              ← Events I Organize
             </button>
-          </div>
-        </header>
+          </header>
 
-        {!isHttpsOrLocal && (
-          <div className="error-message error-banner" role="alert">
-            <span>
-              Camera access requires HTTPS in deployed applications. Open this
-              site over HTTPS to enable live QR scanning, or enter the ticket
-              token manually below.
-            </span>
-          </div>
-        )}
+          {!isHttpsOrLocal && (
+            <div className="eh-alert is-warning" role="alert">
+              <span>
+                Camera access requires HTTPS in deployed applications. Open this
+                site over HTTPS to enable live QR scanning, or enter the ticket
+                token manually below.
+              </span>
+            </div>
+          )}
 
-        <section className="scanner-layout">
-          <div className="scanner-card">
-            <div className="scanner-controls-row">
-              <div className="scanner-event-select-group">
-                <label htmlFor="scanner-event-select">Event Scope</label>
-                <select
-                  id="scanner-event-select"
-                  value={selectedEventId}
-                  onChange={(e) => setSelectedEventId(e.target.value)}
-                >
-                  <option value="">All My Events</option>
-                  {myEvents.map((ev) => (
-                    <option key={ev.id} value={String(ev.id)}>
-                      {ev.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
+          <section className="eh-scanner-grid">
+            <div className="eh-scanner-panel">
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "flex-end",
+                  justifyContent: "space-between",
+                  gap: "12px",
+                }}
+              >
+                <div className="eh-field" style={{ flex: "1 1 220px" }}>
+                  <label htmlFor="scanner-event-select">Event Scope</label>
+                  <select
+                    id="scanner-event-select"
+                    className="eh-select"
+                    value={selectedEventId}
+                    onChange={(e) => setSelectedEventId(e.target.value)}
+                  >
+                    <option value="">All My Events</option>
+                    {myEvents.map((ev) => (
+                      <option key={ev.id} value={String(ev.id)}>
+                        {ev.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="scanner-camera-buttons">
                 {!cameraActive ? (
                   <button
                     type="button"
-                    className="header-cta-button"
+                    className="eh-btn eh-btn-primary"
                     onClick={startCamera}
                     disabled={cameraStarting}
                   >
@@ -337,141 +344,172 @@ function Scanner() {
                 ) : (
                   <button
                     type="button"
-                    className="secondary-button"
+                    className="eh-btn eh-btn-secondary"
                     onClick={stopCamera}
                   >
                     Stop Camera
                   </button>
                 )}
               </div>
+
+              {cameraError && (
+                <div
+                  className="eh-alert is-error"
+                  role="alert"
+                  style={{ marginTop: "14px", marginBottom: 0 }}
+                >
+                  <span>{cameraError}</span>
+                </div>
+              )}
+
+              <div className="eh-scanner-viewport">
+                <div
+                  id={SCANNER_REGION_ID}
+                  style={{ width: cameraActive ? "100%" : "auto" }}
+                />
+                {!cameraActive && !cameraStarting && (
+                  <p
+                    style={{
+                      margin: 0,
+                      padding: "24px",
+                      color: "var(--color-muted)",
+                      textAlign: "center",
+                    }}
+                  >
+                    Click &ldquo;Start Camera&rdquo; to scan an attendee&rsquo;s
+                    QR ticket.
+                  </p>
+                )}
+              </div>
+
+              <form className="eh-form" onSubmit={handleManualSubmit}>
+                <div className="eh-field">
+                  <label htmlFor="manual-ticket-token">
+                    Manual Ticket Token Fallback
+                  </label>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    <input
+                      id="manual-ticket-token"
+                      type="text"
+                      className="eh-input"
+                      style={{ flex: "1 1 220px" }}
+                      placeholder="Paste or type ticket token..."
+                      value={manualToken}
+                      onChange={(e) => setManualToken(e.target.value)}
+                      disabled={submitting}
+                    />
+                    <button
+                      type="submit"
+                      className="eh-btn eh-btn-dark"
+                      disabled={submitting || !manualToken.trim()}
+                    >
+                      {submitting ? "Checking..." : "Check In"}
+                    </button>
+                  </div>
+                </div>
+              </form>
             </div>
 
-            {cameraError && (
-              <div className="error-message error-banner" role="alert">
-                <span>{cameraError}</span>
-              </div>
-            )}
+            <div>
+              {scanResult ? (
+                <section
+                  className={`eh-scanner-result is-${scanResult.outcome}`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  <p className="eh-eyebrow">
+                    {scanResult.outcome === "success"
+                      ? "Valid Ticket"
+                      : scanResult.outcome === "already_checked_in"
+                        ? "Duplicate Scan"
+                        : "Rejected"}
+                  </p>
+                  <h2
+                    className="eh-page-title"
+                    style={{ fontSize: "1.9rem", marginBottom: "8px" }}
+                  >
+                    {scanResult.title}
+                  </h2>
+                  <p style={{ margin: "0 0 16px" }}>{scanResult.message}</p>
 
-            <div className="scanner-viewport-wrap">
-              <div
-                id={SCANNER_REGION_ID}
-                className={`scanner-viewport ${cameraActive ? "is-active" : ""}`}
-              />
-              {!cameraActive && !cameraStarting && (
-                <p className="scanner-placeholder-text">
-                  Click &ldquo;Start Camera&rdquo; to scan an attendee&rsquo;s QR
-                  ticket.
-                </p>
+                  {scanResult.ticket && (
+                    <div
+                      style={{
+                        padding: "12px",
+                        border: "1px solid var(--color-border)",
+                        borderRadius: "4px",
+                        background: "var(--color-white)",
+                        marginBottom: "16px",
+                        fontSize: "0.9rem",
+                      }}
+                    >
+                      <p style={{ margin: "0 0 4px" }}>
+                        <strong>Attendee:</strong>{" "}
+                        {scanResult.ticket.attendee_username}
+                      </p>
+                      <p style={{ margin: "0 0 4px" }}>
+                        <strong>Event:</strong> {scanResult.ticket.event_title}
+                      </p>
+                      {scanResult.checkedInAt && (
+                        <p style={{ margin: 0 }}>
+                          <strong>Checked In At:</strong>{" "}
+                          {formatCheckInTime(scanResult.checkedInAt)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="eh-btn eh-btn-secondary eh-btn-sm"
+                    onClick={() => {
+                      setScanResult(null);
+                      setManualToken("");
+                      lastScanRef.current = { token: "", timestamp: 0 };
+                    }}
+                  >
+                    Clear &amp; Scan Next
+                  </button>
+                </section>
+              ) : (
+                <section className="eh-scanner-result">
+                  <p className="eh-eyebrow">Status</p>
+                  <h2
+                    className="eh-page-title"
+                    style={{ fontSize: "1.8rem", marginBottom: "8px" }}
+                  >
+                    Ready to Scan
+                  </h2>
+                  <p style={{ margin: 0, color: "var(--color-muted)" }}>
+                    Point the camera at an attendee&rsquo;s QR code or enter a
+                    ticket token manually to verify and check them in.
+                  </p>
+                </section>
+              )}
+
+              {recentScans.length > 0 && (
+                <section className="eh-scanner-history">
+                  <h3 style={{ margin: 0, fontSize: "1rem" }}>Recent Scans</h3>
+                  <ul className="eh-scanner-history-list">
+                    {recentScans.map((item) => (
+                      <li
+                        key={item.id}
+                        className={`eh-scanner-history-item is-${item.outcome}`}
+                      >
+                        <strong>{item.title}</strong>
+                        <span>
+                          {item.ticket
+                            ? `${item.ticket.attendee_username} · ${item.ticket.event_title}`
+                            : item.message}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               )}
             </div>
-
-            <form className="scanner-manual-form" onSubmit={handleManualSubmit}>
-              <label htmlFor="manual-ticket-token">
-                Manual Ticket Token Fallback
-              </label>
-              <div className="scanner-manual-row">
-                <input
-                  id="manual-ticket-token"
-                  type="text"
-                  placeholder="Paste or type ticket token..."
-                  value={manualToken}
-                  onChange={(e) => setManualToken(e.target.value)}
-                  disabled={submitting}
-                />
-                <button
-                  type="submit"
-                  className="header-cta-button"
-                  disabled={submitting || !manualToken.trim()}
-                >
-                  {submitting ? "Checking..." : "Check In"}
-                </button>
-              </div>
-            </form>
-          </div>
-
-          <div className="scanner-feedback-column">
-            {scanResult ? (
-              <section
-                className={`scanner-result-card is-${scanResult.outcome}`}
-                role="status"
-                aria-live="polite"
-              >
-                <div className="scanner-result-header">
-                  <span className="scanner-result-badge">
-                    {scanResult.outcome === "success"
-                      ? "VALID"
-                      : scanResult.outcome === "already_checked_in"
-                        ? "DUPLICATE"
-                        : "REJECTED"}
-                  </span>
-                  <h2>{scanResult.title}</h2>
-                </div>
-
-                <p className="scanner-result-message">{scanResult.message}</p>
-
-                {scanResult.ticket && (
-                  <dl className="scanner-ticket-meta">
-                    <div>
-                      <dt>Attendee</dt>
-                      <dd>{scanResult.ticket.attendee_username}</dd>
-                    </div>
-                    <div>
-                      <dt>Event</dt>
-                      <dd>{scanResult.ticket.event_title}</dd>
-                    </div>
-                    {scanResult.checkedInAt && (
-                      <div>
-                        <dt>Checked In At</dt>
-                        <dd>{formatCheckInTime(scanResult.checkedInAt)}</dd>
-                      </div>
-                    )}
-                  </dl>
-                )}
-
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => {
-                    setScanResult(null);
-                    setManualToken("");
-                    lastScanRef.current = { token: "", timestamp: 0 };
-                  }}
-                >
-                  Clear &amp; Scan Next
-                </button>
-              </section>
-            ) : (
-              <section className="scanner-result-card is-idle">
-                <h2>Ready to Scan</h2>
-                <p className="scanner-result-message">
-                  Point the camera at an attendee&rsquo;s QR code or enter a
-                  ticket token manually to verify and check them in.
-                </p>
-              </section>
-            )}
-
-            {recentScans.length > 0 && (
-              <section className="scanner-history-card">
-                <h3>Recent Scans</h3>
-                <ul className="scanner-history-list">
-                  {recentScans.map((item) => (
-                    <li
-                      key={item.id}
-                      className={`scanner-history-item is-${item.outcome}`}
-                    >
-                      <strong>{item.title}</strong>
-                      <span>
-                        {item.ticket
-                          ? `${item.ticket.attendee_username} · ${item.ticket.event_title}`
-                          : item.message}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-          </div>
-        </section>
+          </section>
+        </div>
       </main>
     </div>
   );

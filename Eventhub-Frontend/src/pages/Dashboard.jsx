@@ -76,134 +76,130 @@ function Dashboard() {
     <div className="page-transition">
       <Navbar />
 
-      <main className="events-page dashboard-page">
-        <header className="events-header">
-          <div>
-            <p className="eyebrow">ORGANIZER OVERVIEW</p>
-            <h1>Organizer Dashboard</h1>
-            <p className="events-subtitle">
-              Track your created events and total registrations across them.
-            </p>
-          </div>
-
-          <div className="events-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => navigate("/my-events")}
-            >
-              Manage My Events
-            </button>
-            <button
-              type="button"
-              className="header-cta-button"
-              onClick={() => navigate("/create-event")}
-            >
-              + Create Event
-            </button>
-          </div>
-        </header>
-
-        {error && (
-          <div className="error-message error-banner" role="alert">
-            <span>{error}</span>
-            <button
-              type="button"
-              className="retry-button"
-              onClick={() => {
-                setError("");
-                setRetryKey((prev) => prev + 1);
-              }}
-            >
-              Retry
-            </button>
-          </div>
-        )}
-
-        {loading ? (
-          <div className="dashboard-stats-grid" aria-busy="true">
-            <div className="dashboard-stat-card">
-              <div className="skeleton skeleton-title" />
-              <div className="skeleton skeleton-text" />
+      <main className="eh-main">
+        <div className="eh-container">
+          <header className="eh-page-header">
+            <div>
+              <p className="eh-eyebrow">Organizer Overview</p>
+              <h1 className="eh-page-title">Registration Summary</h1>
+              <p className="eh-page-subtitle">
+                Total events created and registrations across your schedule.
+              </p>
             </div>
-            <div className="dashboard-stat-card">
-              <div className="skeleton skeleton-title" />
-              <div className="skeleton skeleton-text" />
+
+            <div className="eh-card-actions">
+              <button
+                type="button"
+                className="eh-btn eh-btn-secondary eh-btn-sm"
+                onClick={() => navigate("/my-events")}
+              >
+                Events I Organize
+              </button>
+              <button
+                type="button"
+                className="eh-btn eh-btn-primary eh-btn-sm"
+                onClick={() => navigate("/create-event")}
+              >
+                Create Event
+              </button>
             </div>
-          </div>
-        ) : (
-          <>
-            <section
-              className="dashboard-stats-grid"
-              aria-label="Organizer summary statistics"
-            >
-              <article className="dashboard-stat-card">
-                <span className="dashboard-stat-label">Total Events Created</span>
-                <strong className="dashboard-stat-value">
-                  {dashboard.total_events}
-                </strong>
-              </article>
+          </header>
 
-              <article className="dashboard-stat-card">
-                <span className="dashboard-stat-label">
-                  Total Registrations
-                </span>
-                <strong className="dashboard-stat-value">
-                  {dashboard.total_registrations}
-                </strong>
-              </article>
-            </section>
+          {error && (
+            <div className="eh-alert is-error" role="alert">
+              <span>{error}</span>
+              <button
+                type="button"
+                className="eh-btn eh-btn-secondary eh-btn-sm"
+                onClick={() => {
+                  setError("");
+                  setRetryKey((prev) => prev + 1);
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
-            <section className="dashboard-table-card">
-              <div className="dashboard-table-header">
-                <h2>Registrations Per Event</h2>
-              </div>
-
-              {dashboard.events.length === 0 ? (
-                <div className="events-state">
-                  <p>You haven&rsquo;t created any events yet.</p>
-                  <button
-                    type="button"
-                    className="header-cta-button"
-                    onClick={() => navigate("/create-event")}
-                  >
-                    Create Your First Event
-                  </button>
+          {loading ? (
+            <div className="eh-empty-state" aria-busy="true">
+              <p>Loading organizer summary...</p>
+            </div>
+          ) : (
+            <>
+              <section
+                className="eh-stats-strip"
+                aria-label="Organizer summary statistics"
+              >
+                <div className="eh-stat-cell">
+                  <span className="eh-stat-label">Total Events Created</span>
+                  <strong className="eh-stat-value">
+                    {dashboard.total_events}
+                  </strong>
                 </div>
-              ) : (
-                <div className="dashboard-table-wrap">
-                  <table className="dashboard-table">
-                    <thead>
-                      <tr>
-                        <th>Event</th>
-                        <th>Date &amp; Time</th>
-                        <th>Venue</th>
-                        <th>Registrations</th>
-                        <th>Spots Left</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {dashboard.events.map((ev) => (
-                        <tr key={ev.id}>
-                          <td className="dashboard-event-title">{ev.title}</td>
-                          <td>
-                            {formatDate(ev.date)} &middot; {formatTime(ev.time)}
-                          </td>
-                          <td>{ev.venue}</td>
-                          <td>
-                            <strong>{ev.registered_count}</strong> /{" "}
-                            {ev.capacity}
-                          </td>
-                          <td>{ev.spots_left}</td>
+
+                <div className="eh-stat-cell">
+                  <span className="eh-stat-label">Total Registrations</span>
+                  <strong className="eh-stat-value">
+                    {dashboard.total_registrations}
+                  </strong>
+                </div>
+              </section>
+
+              <section className="eh-table-card">
+                <h2
+                  className="eh-page-title"
+                  style={{ fontSize: "1.6rem", marginBottom: "16px" }}
+                >
+                  Registrations Per Event
+                </h2>
+
+                {dashboard.events.length === 0 ? (
+                  <div className="eh-empty-state">
+                    <p>You haven&rsquo;t created any events yet.</p>
+                    <button
+                      type="button"
+                      className="eh-btn eh-btn-primary"
+                      onClick={() => navigate("/create-event")}
+                    >
+                      Create Your First Event
+                    </button>
+                  </div>
+                ) : (
+                  <div className="eh-table-wrap">
+                    <table className="eh-table">
+                      <thead>
+                        <tr>
+                          <th>Event</th>
+                          <th>Date &amp; Time</th>
+                          <th>Venue</th>
+                          <th>Registrations</th>
+                          <th>Spots Left</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          </>
-        )}
+                      </thead>
+                      <tbody>
+                        {dashboard.events.map((ev) => (
+                          <tr key={ev.id}>
+                            <td style={{ fontWeight: 600 }}>{ev.title}</td>
+                            <td>
+                              {formatDate(ev.date)} · {formatTime(ev.time)}
+                            </td>
+                            <td>{ev.venue}</td>
+                            <td>
+                              <strong>{ev.registered_count}</strong> /{" "}
+                              {ev.capacity}
+                            </td>
+                            <td>{ev.spots_left}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </div>
       </main>
     </div>
   );
