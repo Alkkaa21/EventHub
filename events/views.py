@@ -1,4 +1,5 @@
 from datetime import datetime
+import logging
 
 from django.db import transaction
 from django.db.models import Count, F, Q
@@ -11,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
+from .email import send_registration_confirmation_email
 from .models import Event, Registration, Ticket
 from .permissions import IsEventCreator
 from .serializers import (
@@ -19,6 +21,8 @@ from .serializers import (
     TicketCheckInSerializer,
     TicketSerializer,
 )
+
+logger = logging.getLogger("events.views")
 
 
 class EventDetailUpdateView(APIView):
@@ -261,7 +265,14 @@ class RegisterForEventView(APIView):
         # validate(). A ValidationError raised in create() during save() is also
         # converted to a 400 by DRF's exception handler.
         serializer.is_valid(raise_exception=True)
-        serializer.save(user=request.user)
+        registration = serializer.save(user=request.user)
+        logger.info(
+            "Registration created registration_id=%s event_id=%s user_id=%s.",
+            registration.id,
+            registration.event_id,
+            request.user.id,
+        )
+        send_registration_confirmation_email(registration)
 
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
@@ -416,3 +427,46 @@ class TicketCheckInView(APIView):
                 },
                 status=status.HTTP_200_OK,
             )
+
+
+class OrganizerDashboardView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        events = list(
+            Event.objects.filter(creator=request.user)
+            .annotate(registered_count=Count("registration"))
+            .order_by("date", "time", "id")
+        )
+
+        total_events = len(events)
+        total_registrations = sum(event.registered_count for event in events)
+        event_summaries = [
+            {
+                "id": event.id,
+                "title": event.title,
+                "date": event.date,
+                "time": event.time,
+                "venue": event.venue,
+                "capacity": event.capacity,
+                "registered_count": event.registered_count,
+                "spots_left": max(0, event.capacity - event.registered_count),
+            }
+            for event in events
+        ]
+
+        logger.info(
+            "Organizer dashboard loaded user_id=%s total_events=%s total_registrations=%s.",
+            request.user.id,
+            total_events,
+            total_registrations,
+        )
+
+        return Response(
+            {
+                "total_events": total_events,
+                "total_registrations": total_registrations,
+                "events": event_summaries,
+            },
+            status=status.HTTP_200_OK,
+        )

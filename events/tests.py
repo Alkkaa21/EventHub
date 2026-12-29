@@ -1,15 +1,19 @@
 from datetime import date, time, timedelta
 import threading
 from unittest import skipIf
+from unittest.mock import patch
+import urllib.error
 
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import connection
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase, APITransactionTestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from events.email import send_registration_confirmation_email
 from events.models import Event, Registration
 
 
@@ -1486,3 +1490,203 @@ class TicketCheckInConcurrencyTests(APITransactionTestCase):
         self.ticket.refresh_from_db()
         self.assertIsNotNone(self.ticket.checked_in_at)
         self.assertEqual(self.ticket.checked_in_by, self.organizer)
+
+
+class RegistrationConfirmationEmailTests(APITestCase):
+    REGISTER_URL = "/events/register/"
+
+    def setUp(self):
+        self.organizer = User.objects.create_user(
+            username="email_organizer",
+            email="org@example.com",
+            password="password123",
+        )
+        self.attendee = User.objects.create_user(
+            username="email_attendee",
+            email="attendee@example.com",
+            password="password123",
+        )
+        tomorrow = timezone.now().date() + timedelta(days=3)
+        self.event = Event.objects.create(
+            creator=self.organizer,
+            title="Cloud Architecture Meetup",
+            description="Evening technical session",
+            date=tomorrow,
+            time=time(18, 30),
+            venue="Innovation Hub",
+            capacity=20,
+            price=0.00,
+        )
+
+    @override_settings(
+        RESEND_API_KEY="re_test_secret_key",
+        RESEND_FROM_EMAIL="EventHub <noreply@eventhub.test>",
+    )
+    @patch("events.email._post_resend_email", return_value=200)
+    def test_successful_registration_triggers_one_confirmation_email(self, mock_post):
+        self.client.force_authenticate(user=self.attendee)
+        response = self.client.post(
+            self.REGISTER_URL,
+            {"event": self.event.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        mock_post.assert_called_once()
+
+        payload, api_key = mock_post.call_args[0]
+        self.assertEqual(api_key, "re_test_secret_key")
+        self.assertEqual(payload["from"], "EventHub <noreply@eventhub.test>")
+        self.assertEqual(payload["to"], ["attendee@example.com"])
+        self.assertIn(self.event.title, payload["subject"])
+        self.assertIn(self.event.venue, payload["text"])
+
+        registration = Registration.objects.get(
+            user=self.attendee, event=self.event
+        )
+        self.assertIsNotNone(registration.confirmation_email_sent_at)
+
+    @override_settings(
+        RESEND_API_KEY="re_test_secret_key",
+        RESEND_FROM_EMAIL="EventHub <noreply@eventhub.test>",
+    )
+    @patch("events.email._post_resend_email", return_value=200)
+    def test_duplicate_email_trigger_is_prevented(self, mock_post):
+        self.client.force_authenticate(user=self.attendee)
+        response = self.client.post(
+            self.REGISTER_URL,
+            {"event": self.event.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(mock_post.call_count, 1)
+
+        registration = Registration.objects.get(
+            user=self.attendee, event=self.event
+        )
+        sent_second = send_registration_confirmation_email(registration)
+        self.assertFalse(sent_second)
+        self.assertEqual(mock_post.call_count, 1)
+
+    @override_settings(
+        RESEND_API_KEY="re_test_secret_key_should_not_leak",
+        RESEND_FROM_EMAIL="EventHub <noreply@eventhub.test>",
+    )
+    @patch(
+        "events.email._post_resend_email",
+        side_effect=urllib.error.URLError("network down"),
+    )
+    def test_email_delivery_failure_does_not_fail_registration(self, mock_post):
+        self.client.force_authenticate(user=self.attendee)
+        with self.assertLogs("events.email", level="ERROR") as logs:
+            response = self.client.post(
+                self.REGISTER_URL,
+                {"event": self.event.id},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(
+            Registration.objects.filter(user=self.attendee, event=self.event).exists()
+        )
+        mock_post.assert_called_once()
+        joined_logs = "\n".join(logs.output)
+        self.assertNotIn("re_test_secret_key_should_not_leak", joined_logs)
+
+    @override_settings(RESEND_API_KEY="")
+    @patch("events.email._post_resend_email")
+    def test_missing_api_key_skips_email_without_failing_registration(self, mock_post):
+        self.client.force_authenticate(user=self.attendee)
+        response = self.client.post(
+            self.REGISTER_URL,
+            {"event": self.event.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        mock_post.assert_not_called()
+
+
+class OrganizerDashboardAPITests(APITestCase):
+    DASHBOARD_URL = "/events/organizer/dashboard/"
+
+    def setUp(self):
+        self.organizer = User.objects.create_user(
+            username="dash_organizer", password="password123"
+        )
+        self.other_organizer = User.objects.create_user(
+            username="other_dash_organizer", password="password123"
+        )
+        self.attendee1 = User.objects.create_user(
+            username="dash_att1", password="password123"
+        )
+        self.attendee2 = User.objects.create_user(
+            username="dash_att2", password="password123"
+        )
+        self.attendee3 = User.objects.create_user(
+            username="dash_att3", password="password123"
+        )
+
+        tomorrow = timezone.now().date() + timedelta(days=2)
+        self.event1 = Event.objects.create(
+            creator=self.organizer,
+            title="Organizer Event One",
+            description="First event",
+            date=tomorrow,
+            time=time(10, 0),
+            venue="Hall A",
+            capacity=10,
+            price=0.00,
+        )
+        self.event2 = Event.objects.create(
+            creator=self.organizer,
+            title="Organizer Event Two",
+            description="Second event",
+            date=tomorrow + timedelta(days=1),
+            time=time(14, 0),
+            venue="Hall B",
+            capacity=5,
+            price=0.00,
+        )
+        self.other_event = Event.objects.create(
+            creator=self.other_organizer,
+            title="Other Organizer Event",
+            description="Isolated event",
+            date=tomorrow,
+            time=time(16, 0),
+            venue="Hall C",
+            capacity=20,
+            price=0.00,
+        )
+
+        Registration.objects.create(user=self.attendee1, event=self.event1)
+        Registration.objects.create(user=self.attendee2, event=self.event1)
+        Registration.objects.create(user=self.attendee1, event=self.event2)
+        Registration.objects.create(user=self.attendee3, event=self.other_event)
+
+    def test_dashboard_requires_authentication(self):
+        response = self.client.get(self.DASHBOARD_URL)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_dashboard_aggregates_and_isolates_organizer_data(self):
+        self.client.force_authenticate(user=self.organizer)
+        with self.assertNumQueries(1):
+            response = self.client.get(self.DASHBOARD_URL)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["total_events"], 2)
+        self.assertEqual(response.data["total_registrations"], 3)
+
+        events_by_id = {ev["id"]: ev for ev in response.data["events"]}
+        self.assertEqual(set(events_by_id.keys()), {self.event1.id, self.event2.id})
+        self.assertNotIn(self.other_event.id, events_by_id)
+
+        self.assertEqual(events_by_id[self.event1.id]["registered_count"], 2)
+        self.assertEqual(events_by_id[self.event1.id]["spots_left"], 8)
+        self.assertEqual(events_by_id[self.event2.id]["registered_count"], 1)
+        self.assertEqual(events_by_id[self.event2.id]["spots_left"], 4)
+
+    def test_dashboard_empty_state_for_user_without_events(self):
+        self.client.force_authenticate(user=self.attendee1)
+        response = self.client.get(self.DASHBOARD_URL)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["total_events"], 0)
+        self.assertEqual(response.data["total_registrations"], 0)
+        self.assertEqual(response.data["events"], [])
