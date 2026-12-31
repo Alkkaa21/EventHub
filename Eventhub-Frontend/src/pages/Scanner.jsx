@@ -9,6 +9,87 @@ const MY_EVENTS_URL = `${API_BASE}/events/my-events/`;
 const CHECK_IN_URL = `${API_BASE}/events/tickets/check-in/`;
 const SCANNER_REGION_ID = "eventhub-qr-reader";
 
+function getCameraErrorMessage(err) {
+  const name = err?.name || "";
+  const message =
+    typeof err === "string" ? err : err?.message || err?.toString?.() || "";
+  const normalized = `${name} ${message}`.toLowerCase();
+
+  if (
+    normalized.includes("notallowederror") ||
+    normalized.includes("permissiondeniederror") ||
+    normalized.includes("permission denied") ||
+    normalized.includes("permission dismissed")
+  ) {
+    return "Camera permission was denied. Please allow camera access in your browser settings and try again, or use manual token entry below.";
+  }
+
+  if (
+    normalized.includes("notfounderror") ||
+    normalized.includes("devicesnotfounderror") ||
+    normalized.includes("requested device not found") ||
+    normalized.includes("no camera")
+  ) {
+    return "No camera was found on this device. Please connect a camera or use manual token entry below.";
+  }
+
+  if (
+    normalized.includes("notreadableerror") ||
+    normalized.includes("trackstarterror") ||
+    normalized.includes("could not start video source")
+  ) {
+    return "Camera is unavailable or currently in use by another app. Close other apps using the camera and try again.";
+  }
+
+  if (
+    normalized.includes("overconstrainederror") ||
+    normalized.includes("constraint")
+  ) {
+    return "The requested camera mode is not supported by this device. Please try again or use manual token entry below.";
+  }
+
+  if (
+    normalized.includes("securityerror") ||
+    normalized.includes("not supported") ||
+    normalized.includes("https")
+  ) {
+    return "Camera access requires HTTPS in deployed environments (or localhost in development).";
+  }
+
+  return (
+    message ||
+    "Could not start the camera scanner. Please check your browser permissions or use manual token entry below."
+  );
+}
+
+function getQrBoxSize(viewfinderWidth, viewfinderHeight) {
+  const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+  const size = Math.floor(Math.max(50, Math.min(250, minEdge * 0.7)));
+  return { width: size, height: size };
+}
+
+function ensureInlineVideoAttributes() {
+  const container = document.getElementById(SCANNER_REGION_ID);
+  const video = container?.querySelector("video");
+  if (!video) return false;
+
+  video.autoplay = true;
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute("autoplay", "true");
+  video.setAttribute("muted", "true");
+  video.setAttribute("playsinline", "true");
+  video.setAttribute("webkit-playsinline", "true");
+
+  if (video.paused && video.srcObject) {
+    video.play().catch(() => {
+      // Browser may block autoplay if user gesture expired; handled by start error UI
+    });
+  }
+
+  return Boolean(video.srcObject);
+}
+
 function formatCheckInTime(isoString) {
   if (!isoString) return "";
   const date = new Date(isoString);
@@ -39,6 +120,7 @@ function Scanner() {
   const [recentScans, setRecentScans] = useState([]);
 
   const scannerRef = useRef(null);
+  const mountedRef = useRef(true);
   const isProcessingRef = useRef(false);
   const lastScanRef = useRef({ token: "", timestamp: 0 });
   const selectedEventIdRef = useRef(selectedEventId);
@@ -94,11 +176,15 @@ function Scanner() {
     }
 
     scannerRef.current = null;
-    setCameraActive(false);
+    if (mountedRef.current) {
+      setCameraActive(false);
+    }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       stopCamera();
     };
   }, [stopCamera]);
@@ -169,6 +255,39 @@ function Scanner() {
               "Only the organizer who owns this event can check in tickets.",
             ticket: null,
           };
+        } else if (data.status === "wrong_event") {
+          outcomeResult = {
+            outcome: "invalid",
+            title: "Wrong Event",
+            message:
+              data.detail || "This ticket does not belong to the selected event.",
+            ticket: null,
+          };
+        } else if (
+          data.status === "cancelled" ||
+          (data.detail || "").toLowerCase().includes("cancelled")
+        ) {
+          outcomeResult = {
+            outcome: "invalid",
+            title: "Cancelled Ticket",
+            message:
+              data.detail ||
+              "This ticket has been cancelled and is no longer valid.",
+            ticket: null,
+          };
+        } else if (
+          data.status === "unpaid" ||
+          (data.detail || "").toLowerCase().includes("unpaid") ||
+          (data.detail || "").toLowerCase().includes("payment")
+        ) {
+          outcomeResult = {
+            outcome: "invalid",
+            title: "Unpaid Ticket",
+            message:
+              data.detail ||
+              "Payment has not been completed for this ticket.",
+            ticket: null,
+          };
         } else {
           outcomeResult = {
             outcome: "invalid",
@@ -221,46 +340,73 @@ function Scanner() {
     }
 
     await stopCamera();
+    if (!mountedRef.current) return;
+
     setCameraStarting(true);
 
     try {
+      const container = document.getElementById(SCANNER_REGION_ID);
+      if (!container) {
+        throw new Error("Scanner container is not ready. Please try again.");
+      }
+
       const scanner = new Html5Qrcode(SCANNER_REGION_ID);
       scannerRef.current = scanner;
 
+      const onScanSuccess = (decodedText) => {
+        const now = Date.now();
+        if (isProcessingRef.current) return;
+        if (
+          lastScanRef.current.token === decodedText &&
+          now - lastScanRef.current.timestamp < 2500
+        ) {
+          return;
+        }
+
+        lastScanRef.current = { token: decodedText, timestamp: now };
+        submitTokenForCheckIn(decodedText);
+      };
+
+      const scanConfig = {
+        fps: 10,
+        qrbox: getQrBoxSize,
+      };
+
       await scanner.start(
         { facingMode: "environment" },
-        {
-          fps: 10,
-          qrbox: { width: 240, height: 240 },
-        },
-        (decodedText) => {
-          const now = Date.now();
-          if (isProcessingRef.current) return;
-          if (
-            lastScanRef.current.token === decodedText &&
-            now - lastScanRef.current.timestamp < 2500
-          ) {
-            return;
-          }
-
-          lastScanRef.current = { token: decodedText, timestamp: now };
-          submitTokenForCheckIn(decodedText);
-        },
+        scanConfig,
+        onScanSuccess,
         () => {
           // Ignore per-frame decode misses while aiming camera
         }
       );
 
+      if (!mountedRef.current) {
+        await stopCamera();
+        return;
+      }
+
+      const hasStream = ensureInlineVideoAttributes();
+      if (!hasStream) {
+        await stopCamera();
+        if (mountedRef.current) {
+          setCameraError(
+            "Camera started without a video feed. Please try again or use manual token entry below."
+          );
+        }
+        return;
+      }
+
       setCameraActive(true);
     } catch (err) {
-      scannerRef.current = null;
-      setCameraActive(false);
-      setCameraError(
-        err?.message ||
-          "Could not access the camera. Please grant camera permission or use manual token entry."
-      );
+      await stopCamera();
+      if (mountedRef.current) {
+        setCameraError(getCameraErrorMessage(err));
+      }
     } finally {
-      setCameraStarting(false);
+      if (mountedRef.current) {
+        setCameraStarting(false);
+      }
     }
   }
 
@@ -365,17 +511,10 @@ function Scanner() {
               <div className="eh-scanner-viewport">
                 <div
                   id={SCANNER_REGION_ID}
-                  style={{ width: cameraActive ? "100%" : "auto" }}
+                  className="eh-scanner-region"
                 />
                 {!cameraActive && !cameraStarting && (
-                  <p
-                    style={{
-                      margin: 0,
-                      padding: "24px",
-                      color: "var(--color-muted)",
-                      textAlign: "center",
-                    }}
-                  >
+                  <p className="eh-scanner-placeholder">
                     Click &ldquo;Start Camera&rdquo; to scan an attendee&rsquo;s
                     QR ticket.
                   </p>
