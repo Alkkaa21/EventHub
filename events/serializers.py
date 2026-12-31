@@ -196,6 +196,7 @@ class TicketSerializer(serializers.ModelSerializer):
     is_valid = serializers.SerializerMethodField()
     is_checked_in = serializers.SerializerMethodField()
     qr_code = serializers.SerializerMethodField()
+    is_paid = serializers.SerializerMethodField()
 
     class Meta:
         model = Ticket
@@ -211,6 +212,7 @@ class TicketSerializer(serializers.ModelSerializer):
             "is_valid",
             "is_checked_in",
             "qr_code",
+            "is_paid",
             "created_at",
             "cancelled_at",
             "checked_in_at",
@@ -222,6 +224,8 @@ class TicketSerializer(serializers.ModelSerializer):
 
     def get_is_checked_in(self, obj):
         return obj.checked_in_at is not None
+    def get_is_paid(self, obj):
+        return getattr(obj.registration, "payment", None) is not None
 
     def get_qr_code(self, obj):
         if obj.status != Ticket.Status.VALID:

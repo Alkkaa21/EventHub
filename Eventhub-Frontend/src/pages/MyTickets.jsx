@@ -399,7 +399,7 @@ function MyTickets() {
                         View Details
                       </button>
 
-                      {canCancel && (
+                      {canCancel && !ticket.is_paid && (
                         <button
                           type="button"
                           className="eh-btn eh-btn-danger eh-btn-sm"
