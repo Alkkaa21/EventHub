@@ -398,7 +398,7 @@ class MyTicketsView(APIView):
     def get(self, request):
         tickets = (
             Ticket.objects.filter(user=request.user)
-            .select_related("event", "registration")
+            .select_related("event", "registration", "registration__payment")
             .order_by("event__date", "event__time", "id")
         )
         serializer = TicketSerializer(tickets, many=True)

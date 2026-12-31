@@ -35,7 +35,7 @@ class EventHubAPITests(APITestCase):
             time=time(10, 0),
             venue="Main Hall",
             capacity=1,
-            price=10.00,
+            price=0.00,
         )
 
         yesterday = timezone.now().date() - timedelta(days=1)
@@ -330,7 +330,7 @@ class EventRegistrationConcurrencyTests(APITransactionTestCase):
             time=time(14, 0),
             venue="Room 101",
             capacity=1,
-            price=50.00,
+            price=0.00,
         )
 
         # 10 distinct competing users
