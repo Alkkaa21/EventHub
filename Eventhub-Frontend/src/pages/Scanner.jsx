@@ -156,26 +156,34 @@ function Scanner() {
 
   const stopCamera = useCallback(async () => {
     const scanner = scannerRef.current;
-    if (!scanner) {
-      setCameraActive(false);
-      return;
-    }
 
-    try {
-      if (scanner.isScanning) {
-        await scanner.stop();
+    if (scanner) {
+      try {
+        if (scanner.isScanning) {
+          await scanner.stop();
+        }
+      } catch {
+        // Ignore stop errors during cleanup
       }
-    } catch {
-      // Ignore stop errors during cleanup
+
+      try {
+        scanner.clear();
+      } catch {
+        // Ignore clear errors
+      }
+
+      scannerRef.current = null;
     }
 
-    try {
-      scanner.clear();
-    } catch {
-      // Ignore clear errors
+    // Ensure any lingering video tracks are stopped so the camera indicator turns off
+    const container = document.getElementById(SCANNER_REGION_ID);
+    const video = container?.querySelector("video");
+    const stream = video?.srcObject;
+    if (stream && typeof stream.getTracks === "function") {
+      stream.getTracks().forEach((track) => track.stop());
+      video.srcObject = null;
     }
 
-    scannerRef.current = null;
     if (mountedRef.current) {
       setCameraActive(false);
     }
@@ -191,6 +199,8 @@ function Scanner() {
 
   const submitTokenForCheckIn = useCallback(
     async (rawToken) => {
+      if (isProcessingRef.current) return;
+
       const token = (rawToken || "").trim();
       if (!token) {
         setScanResult({
@@ -308,6 +318,10 @@ function Scanner() {
           },
           ...prev.slice(0, 9),
         ]);
+
+        if (outcomeResult.outcome === "success") {
+          await stopCamera();
+        }
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           setSessionExpiredNotice();
@@ -326,7 +340,7 @@ function Scanner() {
         isProcessingRef.current = false;
       }
     },
-    [navigate]
+    [navigate, stopCamera]
   );
 
   async function startCamera() {
@@ -342,6 +356,8 @@ function Scanner() {
     await stopCamera();
     if (!mountedRef.current) return;
 
+    setScanResult((prev) => (prev?.outcome === "success" ? null : prev));
+    lastScanRef.current = { token: "", timestamp: 0 };
     setCameraStarting(true);
 
     try {
@@ -413,6 +429,13 @@ function Scanner() {
   function handleManualSubmit(e) {
     e.preventDefault();
     submitTokenForCheckIn(manualToken);
+  }
+
+  function handleScanNextTicket() {
+    setScanResult(null);
+    setManualToken("");
+    lastScanRef.current = { token: "", timestamp: 0 };
+    startCamera();
   }
 
   return (
@@ -513,12 +536,52 @@ function Scanner() {
                   id={SCANNER_REGION_ID}
                   className="eh-scanner-region"
                 />
-                {!cameraActive && !cameraStarting && (
-                  <p className="eh-scanner-placeholder">
-                    Click &ldquo;Start Camera&rdquo; to scan an attendee&rsquo;s
-                    QR ticket.
-                  </p>
-                )}
+                {!cameraActive &&
+                  !cameraStarting &&
+                  (scanResult?.outcome === "success" ? (
+                    <div
+                      className="eh-scanner-success"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <div
+                        className="eh-scanner-success-icon"
+                        aria-hidden="true"
+                      >
+                        <svg
+                          width="28"
+                          height="28"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                      </div>
+                      <h2 className="eh-scanner-success-title">
+                        Check-in Successful!
+                      </h2>
+                      <p className="eh-scanner-success-text">
+                        Ticket verified. Attendee checked in.
+                      </p>
+                      <button
+                        type="button"
+                        className="eh-btn eh-btn-primary"
+                        onClick={handleScanNextTicket}
+                        disabled={cameraStarting}
+                      >
+                        Scan Next Ticket
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="eh-scanner-placeholder">
+                      Click &ldquo;Start Camera&rdquo; to scan an attendee&rsquo;s
+                      QR ticket.
+                    </p>
+                  ))}
               </div>
 
               <form className="eh-form" onSubmit={handleManualSubmit}>
@@ -598,17 +661,28 @@ function Scanner() {
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    className="eh-btn eh-btn-secondary eh-btn-sm"
-                    onClick={() => {
-                      setScanResult(null);
-                      setManualToken("");
-                      lastScanRef.current = { token: "", timestamp: 0 };
-                    }}
-                  >
-                    Clear &amp; Scan Next
-                  </button>
+                  {scanResult.outcome === "success" ? (
+                    <button
+                      type="button"
+                      className="eh-btn eh-btn-primary eh-btn-sm"
+                      onClick={handleScanNextTicket}
+                      disabled={cameraStarting}
+                    >
+                      Scan Next Ticket
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="eh-btn eh-btn-secondary eh-btn-sm"
+                      onClick={() => {
+                        setScanResult(null);
+                        setManualToken("");
+                        lastScanRef.current = { token: "", timestamp: 0 };
+                      }}
+                    >
+                      Clear &amp; Scan Next
+                    </button>
+                  )}
                 </section>
               ) : (
                 <section className="eh-scanner-result">
