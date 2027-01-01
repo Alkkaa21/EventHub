@@ -1,9 +1,11 @@
 from datetime import date, time, timedelta
+from decimal import Decimal
 import threading
 from unittest import skipIf
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import urllib.error
 
+import razorpay
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import connection
@@ -14,7 +16,7 @@ from rest_framework.test import APITestCase, APITransactionTestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from events.email import send_registration_confirmation_email
-from events.models import Event, Registration
+from events.models import Event, Payment, Registration, Ticket
 
 
 class EventHubAPITests(APITestCase):
@@ -1690,3 +1692,608 @@ class OrganizerDashboardAPITests(APITestCase):
         self.assertEqual(response.data["total_events"], 0)
         self.assertEqual(response.data["total_registrations"], 0)
         self.assertEqual(response.data["events"], [])
+
+
+@override_settings(
+    RAZORPAY_KEY_ID="rzp_test_key_id",
+    RAZORPAY_KEY_SECRET="rzp_test_key_secret",
+    SEAT_HOLD_MINUTES=10,
+)
+class PaymentAPITests(APITestCase):
+    CREATE_ORDER_URL = "/events/payments/create-order/"
+    VERIFY_URL = "/events/payments/verify/"
+
+    def setUp(self):
+        self.organizer = User.objects.create_user(
+            username="pay_organizer",
+            email="pay_org@example.com",
+            password="password123",
+        )
+        self.attendee = User.objects.create_user(
+            username="pay_attendee",
+            email="pay_att@example.com",
+            password="password123",
+        )
+        self.other_user = User.objects.create_user(
+            username="pay_other",
+            email="pay_other@example.com",
+            password="password123",
+        )
+
+        tomorrow = timezone.now().date() + timedelta(days=2)
+        yesterday = timezone.now().date() - timedelta(days=1)
+
+        self.paid_event = Event.objects.create(
+            creator=self.organizer,
+            title="Paid Tech Summit",
+            description="Full-day paid conference",
+            date=tomorrow,
+            time=time(10, 0),
+            venue="Grand Auditorium",
+            capacity=2,
+            price=Decimal("499.00"),
+        )
+        self.single_seat_paid_event = Event.objects.create(
+            creator=self.organizer,
+            title="VIP Workshop",
+            description="Single-seat paid workshop",
+            date=tomorrow,
+            time=time(14, 0),
+            venue="Room 101",
+            capacity=1,
+            price=Decimal("250.00"),
+        )
+        self.free_event = Event.objects.create(
+            creator=self.organizer,
+            title="Free Community Meetup",
+            description="Open meetup",
+            date=tomorrow,
+            time=time(18, 0),
+            venue="Community Hall",
+            capacity=10,
+            price=Decimal("0.00"),
+        )
+        self.past_paid_event = Event.objects.create(
+            creator=self.organizer,
+            title="Past Paid Event",
+            description="Already started",
+            date=yesterday,
+            time=time(10, 0),
+            venue="Old Hall",
+            capacity=10,
+            price=Decimal("199.00"),
+        )
+
+    def _mock_razorpay_client(
+        self,
+        order_id="order_test_001",
+        payment_id="pay_test_001",
+        amount=49900,
+        currency="INR",
+        payment_status="captured",
+        signature_error=False,
+    ):
+        client = MagicMock()
+        client.order.create.return_value = {"id": order_id}
+        if signature_error:
+            client.utility.verify_payment_signature.side_effect = (
+                razorpay.errors.SignatureVerificationError("Invalid signature")
+            )
+        else:
+            client.utility.verify_payment_signature.return_value = None
+        client.payment.fetch.return_value = {
+            "id": payment_id,
+            "order_id": order_id,
+            "amount": amount,
+            "currency": currency,
+            "status": payment_status,
+        }
+        return client
+
+    def _create_pending_payment(
+        self,
+        user=None,
+        event=None,
+        order_id="order_pending_001",
+        expires_delta=timedelta(minutes=10),
+    ):
+        target_user = user or self.attendee
+        target_event = event or self.paid_event
+        amount_paise = int(target_event.price * Decimal("100"))
+        return Payment.objects.create(
+            user=target_user,
+            event=target_event,
+            event_title_snapshot=target_event.title,
+            amount=target_event.price,
+            amount_paise=amount_paise,
+            currency="INR",
+            razorpay_order_id=order_id,
+            status=Payment.Status.PENDING,
+            expires_at=timezone.now() + expires_delta,
+        )
+
+    # 1. Successful payment order creation
+    @patch("events.views.get_razorpay_client")
+    def test_create_payment_order_success(self, mock_get_client):
+        mock_client = self._mock_razorpay_client(order_id="order_success_123")
+        mock_get_client.return_value = mock_client
+
+        self.client.force_authenticate(user=self.attendee)
+        before = timezone.now()
+        response = self.client.post(
+            self.CREATE_ORDER_URL,
+            {"event": self.paid_event.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["order_id"], "order_success_123")
+        self.assertEqual(response.data["amount"], 49900)
+        self.assertEqual(response.data["amount_rupees"], "499.00")
+        self.assertEqual(response.data["currency"], "INR")
+        self.assertEqual(response.data["key_id"], "rzp_test_key_id")
+        self.assertFalse(response.data["reused"])
+
+        mock_client.order.create.assert_called_once()
+        order_payload = mock_client.order.create.call_args.kwargs["data"]
+        self.assertEqual(order_payload["amount"], 49900)
+        self.assertEqual(order_payload["currency"], "INR")
+        self.assertEqual(order_payload["payment_capture"], 1)
+
+        payment = Payment.objects.get(razorpay_order_id="order_success_123")
+        self.assertEqual(payment.user, self.attendee)
+        self.assertEqual(payment.event, self.paid_event)
+        self.assertEqual(payment.status, Payment.Status.PENDING)
+        self.assertEqual(payment.amount, Decimal("499.00"))
+        self.assertEqual(payment.amount_paise, 49900)
+        self.assertGreater(payment.expires_at, before + timedelta(minutes=9))
+
+    # 2. Unauthorized order creation
+    def test_create_payment_order_requires_authentication(self):
+        response = self.client.post(
+            self.CREATE_ORDER_URL,
+            {"event": self.paid_event.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(Payment.objects.count(), 0)
+
+    # 3. Invalid event (non-existent, free, or already started)
+    def test_create_payment_order_invalid_events(self):
+        self.client.force_authenticate(user=self.attendee)
+
+        missing_res = self.client.post(
+            self.CREATE_ORDER_URL,
+            {"event": 999999},
+            format="json",
+        )
+        self.assertEqual(missing_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        free_res = self.client.post(
+            self.CREATE_ORDER_URL,
+            {"event": self.free_event.id},
+            format="json",
+        )
+        self.assertEqual(free_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("free", str(free_res.data).lower())
+
+        past_res = self.client.post(
+            self.CREATE_ORDER_URL,
+            {"event": self.past_paid_event.id},
+            format="json",
+        )
+        self.assertEqual(past_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("already started", str(past_res.data).lower())
+        self.assertEqual(Payment.objects.count(), 0)
+
+    # 4. Full event with no available seats (by registration or active hold)
+    @patch("events.views.get_razorpay_client")
+    def test_create_payment_order_full_event_rejected(self, mock_get_client):
+        Registration.objects.create(
+            user=self.other_user, event=self.single_seat_paid_event
+        )
+        self.client.force_authenticate(user=self.attendee)
+        response = self.client.post(
+            self.CREATE_ORDER_URL,
+            {"event": self.single_seat_paid_event.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("full", str(response.data).lower())
+        mock_get_client.assert_not_called()
+
+    @patch("events.views.get_razorpay_client")
+    def test_create_payment_order_blocked_by_other_users_active_hold(
+        self, mock_get_client
+    ):
+        self._create_pending_payment(
+            user=self.other_user,
+            event=self.single_seat_paid_event,
+            order_id="order_hold_other",
+            expires_delta=timedelta(minutes=5),
+        )
+        self.client.force_authenticate(user=self.attendee)
+        response = self.client.post(
+            self.CREATE_ORDER_URL,
+            {"event": self.single_seat_paid_event.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("full", str(response.data).lower())
+        mock_get_client.assert_not_called()
+
+    # 5. Amount calculated from database event price, ignoring frontend-supplied amount
+    @patch("events.views.get_razorpay_client")
+    def test_create_payment_order_ignores_client_supplied_amount(
+        self, mock_get_client
+    ):
+        mock_client = self._mock_razorpay_client(order_id="order_tamper_test")
+        mock_get_client.return_value = mock_client
+
+        self.client.force_authenticate(user=self.attendee)
+        response = self.client.post(
+            self.CREATE_ORDER_URL,
+            {
+                "event": self.paid_event.id,
+                "amount": 1,
+                "amount_paise": 100,
+                "price": "0.01",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["amount"], 49900)
+        self.assertEqual(response.data["amount_rupees"], "499.00")
+        order_payload = mock_client.order.create.call_args.kwargs["data"]
+        self.assertEqual(order_payload["amount"], 49900)
+
+    # 6. Invalid HMAC signature
+    @patch("events.views.get_razorpay_client")
+    def test_verify_payment_invalid_signature_rejected(self, mock_get_client):
+        payment = self._create_pending_payment(order_id="order_bad_sig")
+        mock_client = self._mock_razorpay_client(
+            order_id="order_bad_sig", signature_error=True
+        )
+        mock_get_client.return_value = mock_client
+
+        self.client.force_authenticate(user=self.attendee)
+        response = self.client.post(
+            self.VERIFY_URL,
+            {
+                "razorpay_order_id": "order_bad_sig",
+                "razorpay_payment_id": "pay_bad_sig",
+                "razorpay_signature": "tampered_sig",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.PENDING)
+        self.assertFalse(
+            Registration.objects.filter(
+                user=self.attendee, event=self.paid_event
+            ).exists()
+        )
+        self.assertEqual(Ticket.objects.count(), 0)
+
+    # 7. Wrong Razorpay order ID (unknown, another user's, or mismatched in fetch)
+    @patch("events.views.get_razorpay_client")
+    def test_verify_payment_wrong_order_id(self, mock_get_client):
+        self._create_pending_payment(
+            user=self.other_user, order_id="order_belongs_to_other"
+        )
+        self._create_pending_payment(
+            user=self.attendee, order_id="order_mine"
+        )
+
+        self.client.force_authenticate(user=self.attendee)
+        missing_res = self.client.post(
+            self.VERIFY_URL,
+            {
+                "razorpay_order_id": "order_nonexistent",
+                "razorpay_payment_id": "pay_123",
+                "razorpay_signature": "sig_123",
+            },
+            format="json",
+        )
+        self.assertEqual(missing_res.status_code, status.HTTP_404_NOT_FOUND)
+
+        other_res = self.client.post(
+            self.VERIFY_URL,
+            {
+                "razorpay_order_id": "order_belongs_to_other",
+                "razorpay_payment_id": "pay_123",
+                "razorpay_signature": "sig_123",
+            },
+            format="json",
+        )
+        self.assertEqual(other_res.status_code, status.HTTP_404_NOT_FOUND)
+
+        mock_client = self._mock_razorpay_client(order_id="order_different_from_razorpay")
+        mock_get_client.return_value = mock_client
+        mismatch_res = self.client.post(
+            self.VERIFY_URL,
+            {
+                "razorpay_order_id": "order_mine",
+                "razorpay_payment_id": "pay_123",
+                "razorpay_signature": "sig_123",
+            },
+            format="json",
+        )
+        self.assertEqual(mismatch_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("order", str(mismatch_res.data).lower())
+
+    # 8. Wrong payment amount or currency
+    @patch("events.views.get_razorpay_client")
+    def test_verify_payment_wrong_amount_or_currency_rejected(self, mock_get_client):
+        payment = self._create_pending_payment(order_id="order_amt_curr")
+        self.client.force_authenticate(user=self.attendee)
+
+        # Wrong amount
+        mock_get_client.return_value = self._mock_razorpay_client(
+            order_id="order_amt_curr",
+            payment_id="pay_wrong_amt",
+            amount=100,
+            currency="INR",
+        )
+        amt_res = self.client.post(
+            self.VERIFY_URL,
+            {
+                "razorpay_order_id": "order_amt_curr",
+                "razorpay_payment_id": "pay_wrong_amt",
+                "razorpay_signature": "sig_ok",
+            },
+            format="json",
+        )
+        self.assertEqual(amt_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("amount", str(amt_res.data).lower())
+
+        # Wrong currency
+        mock_get_client.return_value = self._mock_razorpay_client(
+            order_id="order_amt_curr",
+            payment_id="pay_wrong_curr",
+            amount=49900,
+            currency="USD",
+        )
+        curr_res = self.client.post(
+            self.VERIFY_URL,
+            {
+                "razorpay_order_id": "order_amt_curr",
+                "razorpay_payment_id": "pay_wrong_curr",
+                "razorpay_signature": "sig_ok",
+            },
+            format="json",
+        )
+        self.assertEqual(curr_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("currency", str(curr_res.data).lower())
+
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.PENDING)
+        self.assertEqual(Registration.objects.count(), 0)
+        self.assertEqual(Ticket.objects.count(), 0)
+
+    # 9 & 12. Duplicate payment verification & no duplicate registration/QR ticket
+    @patch("events.views.send_registration_confirmation_email")
+    @patch("events.views.get_razorpay_client")
+    def test_duplicate_payment_verification_is_idempotent_with_single_registration_and_ticket(
+        self, mock_get_client, mock_send_email
+    ):
+        payment = self._create_pending_payment(order_id="order_dup_verify")
+        mock_get_client.return_value = self._mock_razorpay_client(
+            order_id="order_dup_verify",
+            payment_id="pay_dup_verify",
+            amount=49900,
+        )
+
+        self.client.force_authenticate(user=self.attendee)
+        payload = {
+            "razorpay_order_id": "order_dup_verify",
+            "razorpay_payment_id": "pay_dup_verify",
+            "razorpay_signature": "sig_dup_verify",
+        }
+
+        with self.captureOnCommitCallbacks(execute=True):
+            res1 = self.client.post(self.VERIFY_URL, payload, format="json")
+
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+        self.assertFalse(res1.data["already_verified"])
+        self.assertEqual(res1.data["status"], Payment.Status.COMPLETED)
+        mock_send_email.assert_called_once()
+
+        # Second verification with same payment_id returns 200 idempotently
+        res2 = self.client.post(self.VERIFY_URL, payload, format="json")
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertTrue(res2.data["already_verified"])
+        self.assertEqual(res2.data["status"], Payment.Status.COMPLETED)
+
+        # Different payment_id for an already-completed order is rejected
+        mock_get_client.return_value = self._mock_razorpay_client(
+            order_id="order_dup_verify",
+            payment_id="pay_other_id",
+            amount=49900,
+        )
+        res3 = self.client.post(
+            self.VERIFY_URL,
+            {
+                "razorpay_order_id": "order_dup_verify",
+                "razorpay_payment_id": "pay_other_id",
+                "razorpay_signature": "sig_other",
+            },
+            format="json",
+        )
+        self.assertEqual(res3.status_code, status.HTTP_400_BAD_REQUEST)
+
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.COMPLETED)
+        self.assertEqual(
+            Registration.objects.filter(
+                user=self.attendee, event=self.paid_event
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            Ticket.objects.filter(
+                user=self.attendee, event=self.paid_event, status=Ticket.Status.VALID
+            ).count(),
+            1,
+        )
+
+    # 10. Expired seat hold is released and allows another user to claim the seat
+    @patch("events.views.get_razorpay_client")
+    def test_expired_seat_hold_is_released_for_new_order(self, mock_get_client):
+        expired_hold = self._create_pending_payment(
+            user=self.other_user,
+            event=self.single_seat_paid_event,
+            order_id="order_expired_hold",
+            expires_delta=timedelta(minutes=-2),
+        )
+        mock_get_client.return_value = self._mock_razorpay_client(
+            order_id="order_new_after_expiry",
+            amount=25000,
+        )
+
+        self.client.force_authenticate(user=self.attendee)
+        response = self.client.post(
+            self.CREATE_ORDER_URL,
+            {"event": self.single_seat_paid_event.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        expired_hold.refresh_from_db()
+        self.assertEqual(expired_hold.status, Payment.Status.EXPIRED)
+
+    # 11. Late successful payment when capacity is full -> needs_review, no oversell
+    @patch("events.views.get_razorpay_client")
+    def test_late_payment_after_hold_expiry_when_full_records_needs_review(
+        self, mock_get_client
+    ):
+        expired_hold = self._create_pending_payment(
+            user=self.attendee,
+            event=self.single_seat_paid_event,
+            order_id="order_late_full",
+            expires_delta=timedelta(minutes=-5),
+        )
+        Registration.objects.create(
+            user=self.other_user, event=self.single_seat_paid_event
+        )
+        mock_get_client.return_value = self._mock_razorpay_client(
+            order_id="order_late_full",
+            payment_id="pay_late_full",
+            amount=25000,
+        )
+
+        self.client.force_authenticate(user=self.attendee)
+        response = self.client.post(
+            self.VERIFY_URL,
+            {
+                "razorpay_order_id": "order_late_full",
+                "razorpay_payment_id": "pay_late_full",
+                "razorpay_signature": "sig_late_full",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(response.data["status"], Payment.Status.NEEDS_REVIEW)
+
+        expired_hold.refresh_from_db()
+        self.assertEqual(expired_hold.status, Payment.Status.NEEDS_REVIEW)
+        self.assertEqual(expired_hold.razorpay_payment_id, "pay_late_full")
+        self.assertIsNotNone(expired_hold.verified_at)
+        self.assertTrue(expired_hold.review_reason)
+        self.assertEqual(
+            Registration.objects.filter(event=self.single_seat_paid_event).count(),
+            1,
+        )
+        self.assertFalse(
+            Ticket.objects.filter(
+                user=self.attendee, event=self.single_seat_paid_event
+            ).exists()
+        )
+
+    # 12 (extra). Late second payment when user is already registered -> needs_review, no duplicate
+    @patch("events.views.get_razorpay_client")
+    def test_verify_payment_when_user_already_registered_records_needs_review(
+        self, mock_get_client
+    ):
+        existing_reg = Registration.objects.create(
+            user=self.attendee, event=self.paid_event
+        )
+        Ticket.objects.create(
+            registration=existing_reg, user=self.attendee, event=self.paid_event
+        )
+        second_payment = self._create_pending_payment(
+            user=self.attendee,
+            event=self.paid_event,
+            order_id="order_already_reg",
+        )
+        mock_get_client.return_value = self._mock_razorpay_client(
+            order_id="order_already_reg",
+            payment_id="pay_already_reg",
+            amount=49900,
+        )
+
+        self.client.force_authenticate(user=self.attendee)
+        response = self.client.post(
+            self.VERIFY_URL,
+            {
+                "razorpay_order_id": "order_already_reg",
+                "razorpay_payment_id": "pay_already_reg",
+                "razorpay_signature": "sig_already_reg",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(response.data["status"], Payment.Status.NEEDS_REVIEW)
+        second_payment.refresh_from_db()
+        self.assertEqual(second_payment.status, Payment.Status.NEEDS_REVIEW)
+        self.assertEqual(
+            Registration.objects.filter(
+                user=self.attendee, event=self.paid_event
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            Ticket.objects.filter(
+                user=self.attendee, event=self.paid_event
+            ).count(),
+            1,
+        )
+
+    # 13. Paid registration cancellation rejected
+    @patch("events.views.get_razorpay_client")
+    def test_cancel_paid_registration_rejected(self, mock_get_client):
+        self._create_pending_payment(order_id="order_no_cancel")
+        mock_get_client.return_value = self._mock_razorpay_client(
+            order_id="order_no_cancel",
+            payment_id="pay_no_cancel",
+            amount=49900,
+        )
+
+        self.client.force_authenticate(user=self.attendee)
+        verify_res = self.client.post(
+            self.VERIFY_URL,
+            {
+                "razorpay_order_id": "order_no_cancel",
+                "razorpay_payment_id": "pay_no_cancel",
+                "razorpay_signature": "sig_no_cancel",
+            },
+            format="json",
+        )
+        self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
+        registration_id = verify_res.data["registration"]["id"]
+
+        cancel_res = self.client.delete(
+            f"/events/registrations/{registration_id}/"
+        )
+        self.assertEqual(cancel_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("paid", str(cancel_res.data).lower())
+        self.assertTrue(Registration.objects.filter(pk=registration_id).exists())
+        self.assertTrue(
+            Ticket.objects.filter(
+                registration_id=registration_id, status=Ticket.Status.VALID
+            ).exists()
+        )
